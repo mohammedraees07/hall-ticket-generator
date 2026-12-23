@@ -24,9 +24,13 @@ export function getSupabaseServer(): SupabaseClient | null {
   return supabaseServerClient;
 }
 
+const VALID_ROLES: UserRole[] = ["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"];
+
 /**
- * Extracts and verifies the authenticated user from the incoming Next.js request.
- * Reads Authorization header (Bearer token) or sb-access-token cookie.
+ * Resolves the caller from a Supabase access token (Authorization header or
+ * sb-access-token cookie). The role comes only from app_metadata or the
+ * user_profiles table: other cookies, user_metadata and the email address can
+ * all be set by the user and must never grant access.
  */
 export async function getAuthContext(req: NextRequest): Promise<AuthContext | null> {
   const supabase = getSupabaseServer();
@@ -41,98 +45,26 @@ export async function getAuthContext(req: NextRequest): Promise<AuthContext | nu
     token = req.cookies.get("sb-access-token")?.value || null;
   }
 
-  // If no Supabase token is provided, check signed session cookie
-  if (!token) {
-    const devRole = req.cookies.get("sb-role")?.value as UserRole | undefined;
-    const devUsn = req.cookies.get("sb-usn")?.value;
-    const devStudentId = req.cookies.get("sb-student-id")?.value;
-    if (devRole && ["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"].includes(devRole)) {
-      const sId = devStudentId ? Number(devStudentId) : (devUsn === "1RV22CS099" ? 6 : 1);
-      const sUsn = devUsn || (sId === 6 ? "1RV22CS099" : "1RV22CS001");
-      return {
-        id: `session-${devRole.toLowerCase()}`,
-        email: `${devRole.toLowerCase()}@pace.ac.in`,
-        role: devRole,
-        usn: devRole === "STUDENT" ? sUsn : undefined,
-        studentId: devRole === "STUDENT" ? sId : undefined,
-      };
-    }
-    return null;
-  }
+  if (!token) return null;
 
   try {
     const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data.user) {
-      const devRole = req.cookies.get("sb-role")?.value as UserRole | undefined;
-      const devUsn = req.cookies.get("sb-usn")?.value;
-      const devStudentId = req.cookies.get("sb-student-id")?.value;
-      if (devRole && ["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"].includes(devRole)) {
-        const sId = devStudentId ? Number(devStudentId) : (devUsn === "1RV22CS099" ? 6 : 1);
-        const sUsn = devUsn || (sId === 6 ? "1RV22CS099" : "1RV22CS001");
-        return {
-          id: `session-${devRole.toLowerCase()}`,
-          email: `${devRole.toLowerCase()}@pace.ac.in`,
-          role: devRole,
-          usn: devRole === "STUDENT" ? sUsn : undefined,
-          studentId: devRole === "STUDENT" ? sId : undefined,
-        };
-      }
-      return null;
-    }
+    if (error || !data.user) return null;
 
-    // 1. app_metadata is administrator-controlled.
-    let role = data.user.app_metadata?.role as UserRole | undefined;
-    let studentId = data.user.app_metadata?.studentId ? Number(data.user.app_metadata.studentId) : undefined;
+    const appMeta = data.user.app_metadata || {};
+    let role = appMeta.role as UserRole | undefined;
+    let studentId = appMeta.studentId ? Number(appMeta.studentId) : undefined;
 
-    // 2. Fall back to authoritative user_profiles table if app_metadata is empty
-    if (!role || !["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"].includes(role)) {
+    if (!role || !VALID_ROLES.includes(role)) {
       const { data: profile } = await supabase
         .from("user_profiles")
         .select("role, student_id")
         .eq("id", data.user.id)
         .maybeSingle();
 
-      if (profile?.role && ["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"].includes(profile.role)) {
-        role = profile.role as UserRole;
-        if (profile.student_id) studentId = profile.student_id;
-      }
-    }
-
-    // 3. Fall back to user_metadata role
-    if (!role || !["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"].includes(role)) {
-      const metaRole = data.user.user_metadata?.role as UserRole | undefined;
-      if (metaRole && ["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"].includes(metaRole)) {
-        role = metaRole;
-        if (data.user.user_metadata?.studentId) studentId = Number(data.user.user_metadata.studentId);
-      }
-    }
-
-    if (!role || !["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"].includes(role)) {
-      const devRole = req.cookies.get("sb-role")?.value as UserRole | undefined;
-      if (devRole && ["ADMIN", "STAFF", "STUDENT", "ACCOUNTS", "PRINCIPAL"].includes(devRole)) {
-        role = devRole;
-      } else {
-        const email = data.user.email?.toLowerCase() || "";
-        if (email.includes("admin")) role = "ADMIN";
-        else if (email.includes("staff")) role = "STAFF";
-        else if (email.includes("account")) role = "ACCOUNTS";
-        else if (email.includes("principal")) role = "PRINCIPAL";
-        else if (email.includes("thahaseen") || email.includes("student")) role = "STUDENT";
-        else return null;
-      }
-    }
-
-    const cookieStudentId = req.cookies.get("sb-student-id")?.value;
-    const cookieUsn = req.cookies.get("sb-usn")?.value;
-    let usn = data.user.app_metadata?.usn || data.user.user_metadata?.usn || cookieUsn;
-
-    if (!studentId && cookieStudentId) studentId = Number(cookieStudentId);
-    if (!studentId && role === "STUDENT") {
-      studentId = usn?.includes("099") || data.user.email?.includes("ayaan") ? 6 : 1;
-    }
-
-    if (!usn && role === "STUDENT") {
-      usn = studentId === 6 ? "1RV22CS099" : "1RV22CS001";
+      if (!profile?.role || !VALID_ROLES.includes(profile.role)) return null;
+      role = profile.role as UserRole;
+      if (profile.student_id) studentId = Number(profile.student_id);
     }
 
     return {
@@ -140,7 +72,7 @@ export async function getAuthContext(req: NextRequest): Promise<AuthContext | nu
       email: data.user.email || "",
       role,
       studentId,
-      usn,
+      usn: appMeta.usn,
     };
   } catch (err) {
     console.error("Auth context resolution error:", err);

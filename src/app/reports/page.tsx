@@ -24,7 +24,7 @@ export default function ReportsPage() {
 
   useEffect(() => {
     fetch("/api/dashboard")
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => setData(d))
       .catch((err) => console.error(err));
   }, []);

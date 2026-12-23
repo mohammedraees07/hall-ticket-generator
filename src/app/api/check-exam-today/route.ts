@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dataStore, ExamSubject } from "@/lib/data-store";
+import { dataStore, type ExamSubject, type HallTicket } from "@/lib/data-store";
+import { getAuthContext } from "@/lib/auth/supabase-server";
+import { getTodayIst } from "@/lib/utils";
 import { handleApiError, ApiError } from "@/lib/errors/api-error";
 
 export async function GET(req: NextRequest) {
@@ -23,26 +25,31 @@ export async function GET(req: NextRequest) {
     }
 
     const settings = await dataStore.getSettings();
-    const isFeeCleared = student.feeStatus === "Cleared";
-    const isAttendanceEligible = student.attendancePercentage >= settings.minAttendance;
-    const isCompliant = isFeeCleared && isAttendanceEligible;
+    const todayStr = dateParam || getTodayIst();
 
-    // Determine target check date (default to India Standard Time / college local date)
-    const istToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-    const utcToday = new Date().toISOString().split("T")[0];
-    const todayStr = dateParam || istToday || utcToday;
-
-    // Find student's hall tickets
-    const hallTickets = await dataStore.getHallTicketsByStudentId(student.id);
-    const activeTicket = hallTickets[0] || null;
-
-    // Retrieve active examination schedule
+    // A student can hold tickets for several examinations: prefer a valid one
+    // with a paper on the check date, then any valid one.
     const exams = await dataStore.getExaminations();
-    const activeExam =
-      (activeTicket?.examinationId ? exams.find((e) => e.id === activeTicket.examinationId) : null) ||
-      exams.find((e) => e.semester === student.semester && e.status === "Published") ||
-      exams.find((e) => e.semester === student.semester) ||
-      exams[0];
+    const hallTickets = await dataStore.getHallTicketsByStudentId(student.id);
+    const validTickets = hallTickets.filter((t) => t.status === "Valid");
+    const hasPaperOnDate = (t: HallTicket) =>
+      [...(exams.find((e) => e.id === t.examinationId)?.subjects || []), ...(t.subjects || [])].some(
+        (s) => s.examDate === todayStr
+      );
+    const activeTicket = validTickets.find(hasPaperOnDate) || validTickets[0] || hallTickets[0] || null;
+
+    const activeExam = activeTicket
+      ? exams.find((e) => e.id === activeTicket.examinationId)
+      : exams.find((e) => e.semester === student.semester && e.status === "Published");
+
+    // A Principal-approved exception covers fee dues and attendance shortage
+    const applications = await dataStore.getApplications({ studentId: student.id });
+    const hasException = applications.some(
+      (a) => a.examinationId === activeExam?.id && a.principalStatus.status === "Approved"
+    );
+    const isFeeCleared = student.feeStatus === "Cleared" || hasException;
+    const isAttendanceEligible = student.attendancePercentage >= settings.minAttendance || hasException;
+    const isCompliant = isFeeCleared && isAttendanceEligible;
 
     // Subjects list: Synchronize with live active examination timetable
     let candidateSubjects: ExamSubject[] = [];
@@ -61,18 +68,19 @@ export async function GET(req: NextRequest) {
     }
 
     // Look for subject scheduled on check date
-    const todaySubject = candidateSubjects.find(
-      (sub) => sub.examDate === todayStr || (dateParam ? sub.examDate === dateParam : false)
-    ) || null;
+    const todaySubject = candidateSubjects.find((sub) => sub.examDate === todayStr) || null;
 
     // Find next upcoming exam if not today
     const upcomingSubjects = candidateSubjects
-      .filter((sub) => sub.examDate >= todayStr && sub.examDate !== todayStr)
+      .filter((sub) => sub.examDate > todayStr)
       .sort((a, b) => a.examDate.localeCompare(b.examDate));
     const nextExam = upcomingSubjects[0] || null;
 
     // Check seating plan allocation for bench info
-    const seatingPlans = await dataStore.getSeatingPlans();
+    // Only this examination's plans count, and the plan made for the check date wins
+    const seatingPlans = (await dataStore.getSeatingPlans())
+      .filter((p) => p.examinationId === activeExam?.id)
+      .sort((a, b) => Number(b.examDate === todayStr) - Number(a.examDate === todayStr));
     let seatAllocation: {
       roomName: string;
       benchCode: string;
@@ -116,6 +124,11 @@ export async function GET(req: NextRequest) {
     } else if (!isAttendanceEligible) {
       gateStatus = "BARRED_ATTENDANCE";
       gatePassMessage = `ENTRY DENIED: Attendance shortage (${student.attendancePercentage}% < ${settings.minAttendance}% minimum threshold).`;
+    } else if (todaySubject && activeTicket?.status !== "Valid") {
+      gateStatus = "NO_TICKET";
+      gatePassMessage = activeTicket
+        ? "ENTRY DENIED: Hall ticket has been revoked. Contact the Examination Cell."
+        : "ENTRY DENIED: No hall ticket has been issued for this examination.";
     } else if (todaySubject) {
       entryPermitted = true;
       gateStatus = "PERMITTED";
@@ -124,6 +137,10 @@ export async function GET(req: NextRequest) {
       gateStatus = "NO_EXAM_TODAY";
       gatePassMessage = `NO EXAM TODAY: Candidate has no examination scheduled for ${todayStr}.`;
     }
+
+    // This endpoint is public, so the ticket's verification code goes to staff only
+    const auth = await getAuthContext(req);
+    const isStaff = auth?.role === "ADMIN" || auth?.role === "STAFF";
 
     return NextResponse.json({
       found: true,
@@ -166,7 +183,7 @@ export async function GET(req: NextRequest) {
       hallTicket: activeTicket
         ? {
             number: activeTicket.number,
-            verifyCode: activeTicket.verifyCode,
+            ...(isStaff ? { verifyCode: activeTicket.verifyCode } : {}),
             status: activeTicket.status,
           }
         : null,

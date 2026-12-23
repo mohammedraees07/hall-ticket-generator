@@ -94,6 +94,9 @@ export async function PATCH(req: NextRequest) {
     if (action === "principalApproval") {
       const access = assertRole(auth, ["PRINCIPAL"]);
       if (!access.allowed) throw new ApiError(access.reason || "Only the Principal can decide an exception.", 403);
+      if (!["Pending", "Approved", "Rejected"].includes(body.status)) {
+        throw new ApiError("status must be Pending, Approved or Rejected", 400);
+      }
       const updated = await dataStore.updatePrincipalApproval(Number(applicationId), {
         status: body.status,
         fineWaived: body.fineWaived,

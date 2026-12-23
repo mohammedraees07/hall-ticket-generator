@@ -46,3 +46,9 @@ export function getInitials(name?: string): string {
     .join("")
     .toUpperCase();
 }
+
+// Today's date (YYYY-MM-DD) at the college. toISOString() is UTC, which is
+// still yesterday until 05:30 IST.
+export function getTodayIst(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+}

@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { dataStore } from "@/lib/data-store";
 import { getAuthContext } from "@/lib/auth/supabase-server";
 import { assertRole } from "@/lib/auth/roles";
+import { getTodayIst } from "@/lib/utils";
 import { handleApiError, ApiError } from "@/lib/errors/api-error";
 
 export async function GET(req: NextRequest) {
   try {
+    const access = assertRole(await getAuthContext(req), ["ADMIN", "STAFF"]);
+    if (!access.allowed) throw new ApiError(access.reason || "Forbidden", 403);
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
     const examinationId = searchParams.get("examinationId");
@@ -61,7 +65,7 @@ export async function POST(req: NextRequest) {
       roomName: body.roomName,
       examinationId: Number(body.examinationId) || 1,
       examinationName: body.examinationName || "End Semester Regular Examinations",
-      examDate: body.examDate || new Date().toISOString().split("T")[0],
+      examDate: body.examDate || getTodayIst(),
       session: body.session || "09:30 AM – 12:30 PM",
       totalBenches: Number(body.totalBenches) || body.benches.length,
       benchesPerRow: Number(body.benchesPerRow) || 2,

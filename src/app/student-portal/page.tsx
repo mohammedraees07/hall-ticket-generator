@@ -52,7 +52,7 @@ export default function StudentPortalPage() {
   const [student, setStudent] = useState<Student | null>(null);
   const [application, setApplication] = useState<ExamApplication | null>(null);
   const [broadcasts, setBroadcasts] = useState<BroadcastNotice[]>([]);
-  const [examination, setExamination] = useState<Examination | null>(null);
+  const [examinations, setExaminations] = useState<Examination[]>([]);
   const [tickets, setTickets] = useState<HallTicket[]>([]);
   const [settings, setSettings] = useState<CollegeSettings | undefined>(undefined);
   const [seatingPlans, setSeatingPlans] = useState<SeatingPlan[]>([]);
@@ -98,7 +98,7 @@ export default function StudentPortalPage() {
 
       if (examRes.ok) {
         const exList: Examination[] = await examRes.json();
-        if (exList.length > 0) setExamination(exList[0]);
+        setExaminations(exList);
       }
 
       if (meRes.ok) {
@@ -150,7 +150,7 @@ export default function StudentPortalPage() {
 
       if (examRes.ok) {
         const exList: Examination[] = await examRes.json();
-        if (exList.length > 0) setExamination(exList[0]);
+        setExaminations(exList);
       }
 
       if (studRes.ok) {
@@ -285,6 +285,16 @@ export default function StudentPortalPage() {
     e.preventDefault();
     if (!student) return;
 
+    if (!examination) {
+      alert("No published examination was found for your semester.");
+      return;
+    }
+
+    if (!receiptPreview && !application?.feeReceiptUrl) {
+      alert("Please upload your fee receipt.");
+      return;
+    }
+
     if (subjectsConfirmed === null) {
       alert("Please confirm whether the subject list is correct (click Yes or No).");
       return;
@@ -302,9 +312,9 @@ export default function StudentPortalPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studentId: student.id,
-          examinationId: activeSemesterBroadcast?.examinationId || examination?.id || 1,
+          examinationId: examination.id,
           photoUrl: photoPreview || student.photoUrl,
-          feeReceiptUrl: receiptPreview || "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80",
+          feeReceiptUrl: receiptPreview,
           subjectsConfirmed,
           subjectIssueNote,
           arrears: arrears.filter((a) => a.subjectCode.trim() && a.subjectName.trim()),
@@ -320,6 +330,9 @@ export default function StudentPortalPage() {
         } else {
           await fetchStudentData(student.usn);
         }
+      } else {
+        const err = await res.json().catch(() => null);
+        alert(err?.error || "Application could not be submitted.");
       }
     } catch (err) {
       console.error("Submit application error:", err);
@@ -332,6 +345,12 @@ export default function StudentPortalPage() {
   const activeSemesterBroadcast = student
     ? broadcasts.find((b) => Number(b.semester) === Number(student.semester) && b.isOpen)
     : broadcasts.find((b) => b.isOpen);
+
+  // The examination being applied for: the broadcast one, else this semester's published one
+  const examination =
+    examinations.find((e) => e.id === activeSemesterBroadcast?.examinationId) ||
+    examinations.find((e) => e.semester === student?.semester && e.status === "Published") ||
+    null;
 
   // Derive workflow step states for the Scholarship-style tracker
   const isApplied = Boolean(application);

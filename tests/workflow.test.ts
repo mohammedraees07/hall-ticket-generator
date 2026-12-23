@@ -1,9 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assertResourceAccess, assertRole, type AuthContext } from "../src/lib/auth/roles";
-import { dataStore } from "../src/lib/data-store";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { NextRequest } from "next/server";
+
+// The store saves exam-*.json in the working directory. Use a temporary one so
+// tests start from seed data and never touch real records.
+process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "hall-ticket-test-")));
 
 test("Workflow Security & Business Rules", async (t) => {
+  const { dataStore } = await import("../src/lib/data-store");
+
   await t.test("1. Cross-student denial: Student A cannot access or mutate Student B's documents", () => {
     const studentA: AuthContext = {
       id: "auth-student-1",
@@ -195,5 +204,69 @@ test("Workflow Security & Business Rules", async (t) => {
     assert.ok(tickets.length > 0, "1RV22CS001 has an active hall ticket");
     const todayExamDate = sem4Exam.subjects[0].examDate;
     assert.ok(todayExamDate, "Today's scheduled subject has an exam date");
+  });
+
+  await t.test("9. Forged cookies never authenticate", async () => {
+    const { getAuthContext } = await import("../src/lib/auth/supabase-server");
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:9";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-key";
+    try {
+      const req = new NextRequest("http://localhost/api/me", { headers: { cookie: "sb-role=ADMIN; sb-student-id=1" } });
+      assert.equal(await getAuthContext(req), null);
+    } finally {
+      delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+      delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    }
+  });
+
+  await t.test("10. No ticket before clearance, even after a Principal decision is withdrawn", async () => {
+    const app = await dataStore.submitExamApplication({
+      studentId: 6, examinationId: 1, subjectsConfirmed: true,
+      arrears: [{ subjectCode: "CS301", subjectName: "Data Structures" }],
+    });
+    await assert.rejects(dataStore.issueHallTicketForApplication(app.id), /cannot be issued/);
+
+    const withdrawn = await dataStore.updatePrincipalApproval(app.id, { status: "Pending" });
+    assert.equal(withdrawn?.stage, "UNDER_ACCOUNTS_REVIEW");
+    await assert.rejects(dataStore.issueHallTicketForApplication(app.id), /cannot be issued/);
+  });
+
+  await t.test("11. Issued ticket includes arrears, has unique ids and verifies", async () => {
+    const app = (await dataStore.getApplications({ studentId: 6 }))[0];
+    await dataStore.updateAccountsFeeStatus(app.id, { collegeFees: "No Due", hostelFees: "N/A", busFees: "N/A", fine: "Paid" });
+    const { hallTicket } = await dataStore.issueHallTicketForApplication(app.id);
+
+    assert.ok(hallTicket.subjects.some((s) => s.subjectCode === "CS301"), "Arrear paper is on the ticket");
+    assert.equal((await dataStore.verifyHallTicket(hallTicket.verifyCode)).valid, true);
+    assert.equal((await dataStore.verifyHallTicket(hallTicket.number)).hallTicket?.studentId, 6);
+
+    const all = await dataStore.getHallTickets();
+    assert.equal(new Set(all.map((x) => x.id)).size, all.length, "Ticket ids are unique");
+    assert.equal(new Set(all.map((x) => x.number)).size, all.length, "Ticket numbers are unique");
+  });
+
+  await t.test("12. Attendance shortage needs Principal approval", async () => {
+    const app = await dataStore.submitExamApplication({ studentId: 3, examinationId: 1, subjectsConfirmed: true, arrears: [] });
+    await dataStore.updateAccountsFeeStatus(app.id, { collegeFees: "No Due", hostelFees: "N/A", busFees: "N/A", fine: "Paid" });
+    await assert.rejects(dataStore.issueHallTicketForApplication(app.id), /Principal approval is required/);
+
+    await dataStore.updatePrincipalApproval(app.id, { status: "Approved" });
+    assert.ok((await dataStore.issueHallTicketForApplication(app.id)).hallTicket);
+  });
+
+  await t.test("13. Unknown examination is rejected instead of replaced by another one", async () => {
+    await assert.rejects(
+      dataStore.submitExamApplication({ studentId: 1, examinationId: 9999, subjectsConfirmed: true, arrears: [] }),
+      /Examination not found/
+    );
+  });
+
+  await t.test("14. Deleted broadcasts stay deleted and new students get unique ids", async () => {
+    for (const b of await dataStore.getBroadcasts()) await dataStore.deleteBroadcast(b.id);
+    assert.equal((await dataStore.getBroadcasts()).length, 0);
+
+    const { id: _id, ...template } = (await dataStore.getStudentById(6))!;
+    const created = await dataStore.createStudent({ ...template, usn: "1RV22CS500", studentId: "STU-500" });
+    assert.notEqual(created.id, 6);
   });
 });

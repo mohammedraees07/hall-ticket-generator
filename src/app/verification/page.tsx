@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { type HallTicket } from "@/lib/data-store";
-import { formatDate } from "@/lib/utils";
+import { formatDate, getTodayIst } from "@/lib/utils";
 import {
   ShieldCheck,
   ShieldAlert,
@@ -85,7 +85,7 @@ export default function VerificationPage({ initialCode }: { initialCode?: string
 
   // Today's Exam Gate Check State
   const [usnInput, setUsnInput] = useState("");
-  const [checkDate, setCheckDate] = useState(new Date().toISOString().split("T")[0]);
+  const [checkDate, setCheckDate] = useState(getTodayIst);
   const [gateLoading, setGateLoading] = useState(false);
   const [gateResult, setGateResult] = useState<GateCheckResponse | null>(null);
 
@@ -254,7 +254,7 @@ export default function VerificationPage({ initialCode }: { initialCode?: string
                     <button
                       type="button"
                       onClick={() => {
-                        const today = new Date().toISOString().split("T")[0];
+                        const today = getTodayIst();
                         setUsnInput("1RV22CS001");
                         setCheckDate(today);
                         handleCheckToday("1RV22CS001", today);
@@ -266,7 +266,7 @@ export default function VerificationPage({ initialCode }: { initialCode?: string
                     <button
                       type="button"
                       onClick={() => {
-                        const today = new Date().toISOString().split("T")[0];
+                        const today = getTodayIst();
                         setUsnInput("1RV22CS014");
                         setCheckDate(today);
                         handleCheckToday("1RV22CS014", today);
@@ -328,7 +328,7 @@ export default function VerificationPage({ initialCode }: { initialCode?: string
                           </span>
                         </div>
                       </div>
-                    ) : gateResult.gateStatus === "BARRED_FEES" || gateResult.gateStatus === "BARRED_ATTENDANCE" ? (
+                    ) : gateResult.gateStatus === "BARRED_FEES" || gateResult.gateStatus === "BARRED_ATTENDANCE" || gateResult.gateStatus === "NO_TICKET" ? (
                       <div className="p-5 rounded-[5px] border-2 border-red-500 bg-red-950/40 text-red-100 flex items-center gap-3.5 shadow-xl">
                         <div className="h-12 w-12 rounded-[5px] bg-red-600 text-white flex items-center justify-center shrink-0">
                           <XCircle size={28} />
@@ -417,7 +417,7 @@ export default function VerificationPage({ initialCode }: { initialCode?: string
                               <div>
                                 <span className="text-[10px] text-neutral-400 uppercase block">Admit Card Token</span>
                                 <span className="font-mono text-neutral-300 font-bold">
-                                  {gateResult.hallTicket?.verifyCode || "Generated & Active"}
+                                  {gateResult.hallTicket?.verifyCode || "Not issued"}
                                 </span>
                               </div>
                             </div>
@@ -489,7 +489,7 @@ export default function VerificationPage({ initialCode }: { initialCode?: string
                     type="text"
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    placeholder="Enter verification code (e.g. RVHT-25-1RV22CS001 or HT-25-0001)..."
+                    placeholder="Enter verification code (e.g. PACE-26-1RV22CS001 or HT-26-0001)..."
                     className="h-11 w-full rounded-[5px] border border-[#2a2e38] bg-[#0c0d10] pl-10 pr-4 text-xs font-mono text-white placeholder:text-[#525765] outline-none focus:border-white focus:ring-1 focus:ring-white tracking-wider uppercase"
                     required
                   />
@@ -506,11 +506,11 @@ export default function VerificationPage({ initialCode }: { initialCode?: string
                   <code
                     className="text-white font-bold cursor-pointer hover:underline"
                     onClick={() => {
-                      setCode("RVHT-25-1RV22CS001");
-                      verifyCode("RVHT-25-1RV22CS001");
+                      setCode("PACE-26-1RV22CS001");
+                      verifyCode("PACE-26-1RV22CS001");
                     }}
                   >
-                    RVHT-25-1RV22CS001
+                    PACE-26-1RV22CS001
                   </code>
                 </span>
                 <span>Cryptographic QR Token Verification</span>

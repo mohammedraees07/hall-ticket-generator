@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dataStore } from "@/lib/data-store";
+import { getAuthContext } from "@/lib/auth/supabase-server";
+import { assertRole } from "@/lib/auth/roles";
+import { ApiError, handleApiError } from "@/lib/errors/api-error";
 
 export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const access = assertRole(await getAuthContext(req), ["ADMIN"]);
+    if (!access.allowed) throw new ApiError(access.reason || "Forbidden", 403);
     const { id } = await params;
     const body = await req.json();
     const updated = await dataStore.updateDepartment(Number(id), body);
@@ -14,16 +19,17 @@ export async function PUT(
     }
     return NextResponse.json(updated);
   } catch (error) {
-    console.error("Update department error:", error);
-    return NextResponse.json({ error: "Failed to update department" }, { status: 500 });
+    return handleApiError(error);
   }
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const access = assertRole(await getAuthContext(req), ["ADMIN"]);
+    if (!access.allowed) throw new ApiError(access.reason || "Forbidden", 403);
     const { id } = await params;
     const deleted = await dataStore.deleteDepartment(Number(id));
     if (!deleted) {
@@ -31,7 +37,6 @@ export async function DELETE(
     }
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Delete department error:", error);
-    return NextResponse.json({ error: "Failed to delete department" }, { status: 500 });
+    return handleApiError(error);
   }
 }

@@ -160,7 +160,7 @@ export default function PublicVerifyPage() {
             ) : (
               <div className="space-y-4">
                 {/* Exam Today Status Banner */}
-                {result.hasExamToday && result.todaySubject ? (
+                {result.entryPermitted && result.todaySubject ? (
                   <div className="p-5 rounded-[5px] border-2 border-emerald-600 bg-emerald-500/10 text-[var(--foreground)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xl">
                     <div className="flex items-center gap-3.5">
                       <div className="h-12 w-12 rounded-[5px] bg-emerald-600 text-white flex items-center justify-center shrink-0">
@@ -186,6 +186,19 @@ export default function PublicVerifyPage() {
                       <div className="text-[var(--foreground)] font-bold">
                         DESK: {result.todaySubject.allocatedBench || result.allocatedBench || "B-01 (Left Seat)"}
                       </div>
+                    </div>
+                  </div>
+                ) : result.gateStatus !== "NO_EXAM_TODAY" ? (
+                  <div className="p-5 rounded-[5px] border-2 border-red-600 bg-red-500/10 text-[var(--foreground)] flex items-center gap-3.5 shadow-xl">
+                    <div className="h-12 w-12 rounded-[5px] bg-red-600 text-white flex items-center justify-center shrink-0">
+                      <XCircle size={28} />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-mono font-extrabold uppercase tracking-widest text-red-600 dark:text-red-400 block">
+                        LIVE STATUS &middot; NOT AUTHORIZED
+                      </span>
+                      <h3 className="text-base sm:text-lg font-black text-[var(--foreground)]">ENTRY NOT PERMITTED</h3>
+                      <p className="text-xs text-[var(--muted-foreground)] mt-0.5">{result.gatePassMessage || result.error}</p>
                     </div>
                   </div>
                 ) : (

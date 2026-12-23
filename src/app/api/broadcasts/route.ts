@@ -83,7 +83,8 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Broadcast ID is required" }, { status: 400 });
     }
 
-    await dataStore.deleteBroadcast(Number(id));
+    const deleted = await dataStore.deleteBroadcast(Number(id));
+    if (!deleted) throw new ApiError("Broadcast not found", 404);
     return NextResponse.json({ success: true, id: Number(id) });
   } catch (err) {
     return handleApiError(err);

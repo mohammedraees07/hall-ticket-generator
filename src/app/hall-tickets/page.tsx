@@ -150,6 +150,9 @@ export default function HallTicketsPage() {
         }
         await loadData();
         setTimeout(() => setIssuedSuccessAppId(null), 3000);
+      } else {
+        const err = await res.json().catch(() => null);
+        alert(err?.error || "Hall ticket could not be issued.");
       }
     } catch (err) {
       console.error("Issue ticket error:", err);

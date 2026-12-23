@@ -1,7 +1,10 @@
 import fs from "fs";
 import path from "path";
+import { randomBytes } from "crypto";
 import { generateQrDataUrl } from "./qr";
 import { supabaseStore } from "./db/supabase-store";
+import { ApiError } from "./errors/api-error";
+import { areFeesCleared } from "./fees";
 
 const SETTINGS_FILE_PATH = path.join(process.cwd(), "college-settings.json");
 
@@ -31,7 +34,8 @@ const BROADCASTS_FILE_PATH = path.join(process.cwd(), "exam-broadcasts.json");
 const APPLICATIONS_FILE_PATH = path.join(process.cwd(), "exam-applications.json");
 const HALL_TICKETS_FILE_PATH = path.join(process.cwd(), "exam-hall-tickets.json");
 
-function loadDiskBroadcasts(): BroadcastNotice[] {
+// Loaders return null when nothing was saved yet, and [] when the user emptied the list.
+function loadDiskBroadcasts(): BroadcastNotice[] | null {
   try {
     if (typeof window === "undefined" && fs.existsSync(BROADCASTS_FILE_PATH)) {
       const raw = fs.readFileSync(BROADCASTS_FILE_PATH, "utf-8");
@@ -40,7 +44,7 @@ function loadDiskBroadcasts(): BroadcastNotice[] {
   } catch (err) {
     console.warn("Could not read exam-broadcasts.json:", err);
   }
-  return [];
+  return null;
 }
 
 function saveDiskBroadcasts(data: BroadcastNotice[]) {
@@ -53,7 +57,7 @@ function saveDiskBroadcasts(data: BroadcastNotice[]) {
   }
 }
 
-function loadDiskApplications(): ExamApplication[] {
+function loadDiskApplications(): ExamApplication[] | null {
   try {
     if (typeof window === "undefined" && fs.existsSync(APPLICATIONS_FILE_PATH)) {
       const raw = fs.readFileSync(APPLICATIONS_FILE_PATH, "utf-8");
@@ -62,7 +66,7 @@ function loadDiskApplications(): ExamApplication[] {
   } catch (err) {
     console.warn("Could not read exam-applications.json:", err);
   }
-  return [];
+  return null;
 }
 
 function saveDiskApplications(data: ExamApplication[]) {
@@ -75,17 +79,22 @@ function saveDiskApplications(data: ExamApplication[]) {
   }
 }
 
-function loadDiskHallTickets(): HallTicket[] {
+function loadDiskHallTickets(): HallTicket[] | null {
   try {
     if (typeof window === "undefined" && fs.existsSync(HALL_TICKETS_FILE_PATH)) {
       const raw = fs.readFileSync(HALL_TICKETS_FILE_PATH, "utf-8");
       const list: HallTicket[] = JSON.parse(raw);
       if (Array.isArray(list) && list.length > 0) {
         return list.map((t) => {
-          if (t.examinationId === 1 && typeof examinations !== "undefined" && examinations[0]) {
+          // Demo mode only: keep the sample timetable on current dates
+          if (!supabaseStore.isConfigured() && t.examinationId === 1 && examinations[0]) {
+            const current = examinations[0].subjects;
             return {
               ...t,
-              subjects: examinations[0].subjects,
+              subjects: [
+                ...current,
+                ...(t.subjects || []).filter((old) => !current.some((c) => c.subjectCode === old.subjectCode)),
+              ],
             };
           }
           return t;
@@ -96,7 +105,7 @@ function loadDiskHallTickets(): HallTicket[] {
   } catch (err) {
     console.warn("Could not read exam-hall-tickets.json:", err);
   }
-  return [];
+  return null;
 }
 
 function saveDiskHallTickets(data: HallTicket[]) {
@@ -593,7 +602,7 @@ let defaultHallTickets: HallTicket[] = [
 
 let hallTickets: HallTicket[] = (() => {
   const disk = loadDiskHallTickets();
-  return disk.length > 0 ? disk : defaultHallTickets;
+  return disk ?? defaultHallTickets;
 })();
 
 let settings: CollegeSettings = {
@@ -616,14 +625,14 @@ let settings: CollegeSettings = {
 
 const SEATING_PLANS_FILE_PATH = path.join(process.cwd(), "exam-seating-plans.json");
 
-function loadDiskSeatingPlans(): SeatingPlan[] {
+function loadDiskSeatingPlans(): SeatingPlan[] | null {
   try {
     if (typeof window === "undefined" && fs.existsSync(SEATING_PLANS_FILE_PATH)) {
       const raw = fs.readFileSync(SEATING_PLANS_FILE_PATH, "utf-8");
       const list: SeatingPlan[] = JSON.parse(raw);
       if (Array.isArray(list) && list.length > 0) {
         return list.map((p) => {
-          if (p.examinationId === 1 && typeof examinations !== "undefined" && examinations[0]) {
+          if (!supabaseStore.isConfigured() && p.examinationId === 1 && examinations[0]) {
             return {
               ...p,
               examDate: examinations[0].subjects[0]?.examDate || getOffsetDate(0),
@@ -637,7 +646,7 @@ function loadDiskSeatingPlans(): SeatingPlan[] {
   } catch (err) {
     console.warn("Could not read exam-seating-plans.json:", err);
   }
-  return [];
+  return null;
 }
 
 function saveDiskSeatingPlans(data: SeatingPlan[]) {
@@ -894,7 +903,7 @@ let defaultSeatingPlans: SeatingPlan[] = [
 
 let seatingPlans: SeatingPlan[] = (() => {
   const disk = loadDiskSeatingPlans();
-  return disk.length > 0 ? disk : defaultSeatingPlans;
+  return disk ?? defaultSeatingPlans;
 })();
 
 let defaultBroadcasts: BroadcastNotice[] = [
@@ -913,7 +922,7 @@ let defaultBroadcasts: BroadcastNotice[] = [
 
 let broadcasts: BroadcastNotice[] = (() => {
   const disk = loadDiskBroadcasts();
-  return disk.length > 0 ? disk : defaultBroadcasts;
+  return disk ?? defaultBroadcasts;
 })();
 
 let defaultApplications: ExamApplication[] = [
@@ -1022,25 +1031,26 @@ let defaultApplications: ExamApplication[] = [
 
 let examApplications: ExamApplication[] = (() => {
   const disk = loadDiskApplications();
-  return disk.length > 0 ? disk : defaultApplications;
+  return disk ?? defaultApplications;
 })();
 
-let nextIdTracker = {
-  department: 6,
-  course: 5,
-  subject: 7,
-  student: 6,
-  examination: 3,
-  hallTicket: 3,
-  seatingPlan: 2,
-  broadcast: 2,
-  examApplication: 4,
-};
+// Saved records outlive the process, so ids come from the data, not a counter
+function nextId(list: { id: number }[]): number {
+  return list.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
+}
 
-function getNextId(key: keyof typeof nextIdTracker) {
-  const id = nextIdTracker[key];
-  nextIdTracker[key] += 1;
-  return id;
+function nextTicketNumber(tickets: { number: string }[]): string {
+  const prefix = `HT-${getOffsetDate(0).slice(2, 4)}-`;
+  const highest = tickets.reduce((max, t) => {
+    const seq = t.number.startsWith(prefix) ? Number(t.number.slice(prefix.length)) : 0;
+    return Number.isFinite(seq) ? Math.max(max, seq) : max;
+  }, 0);
+  return `${prefix}${String(highest + 1).padStart(4, "0")}`;
+}
+
+// Random suffix: unique per examination and not guessable from the USN
+function createVerifyCode(usn: string): string {
+  return `PACE-${getOffsetDate(0).slice(2, 4)}-${usn}-${randomBytes(4).toString("hex").toUpperCase()}`;
 }
 
 // Data store API methods
@@ -1079,27 +1089,29 @@ export const dataStore = {
     return { ...settings };
   },
   async updateSettings(newSettings: Partial<CollegeSettings>): Promise<CollegeSettings> {
-    settings = { ...settings, ...newSettings };
-    saveDiskSettings(settings);
-
+    // Database first: its values win on the next read, so a failed write must be reported
     if (supabaseStore.isConfigured()) {
       try {
         await supabaseStore.updateSettings(newSettings);
       } catch (err) {
-        console.warn("Supabase updateSettings failed, updated local store:", err);
+        console.error("Supabase updateSettings failed:", err);
+        throw new ApiError("Settings could not be saved to the database.", 502);
       }
     }
+    settings = { ...settings, ...newSettings };
+    saveDiskSettings(settings);
     return { ...settings };
   },
 
   // Dashboard
   async getDashboardSummary() {
     if (supabaseStore.isConfigured()) {
-      const [studentsList, examsList, ticketsList, deptsList] = await Promise.all([
+      const [studentsList, examsList, ticketsList, deptsList, subjectsList] = await Promise.all([
         supabaseStore.getStudents(),
         supabaseStore.getExaminations(),
         supabaseStore.getHallTickets(),
         supabaseStore.getDepartments(),
+        supabaseStore.getSubjects(),
       ]);
 
       if (studentsList && examsList && ticketsList && deptsList) {
@@ -1125,7 +1137,7 @@ export const dataStore = {
             eligibleStudents: eligibleCount,
             ineligibleStudents: studentsList.length - eligibleCount,
             departments: deptsList.length,
-            subjects: 6,
+            subjects: subjectsList?.length ?? 0,
             examinations: examsList.length,
             hallTickets: ticketsList.length,
           },
@@ -1231,6 +1243,22 @@ export const dataStore = {
     );
   },
 
+  // Student rows store the department and course names next to their ids
+  async resolveProgramNames(input: { departmentId?: number; courseId?: number }) {
+    const names: { department?: string; course?: string } = {};
+    if (input.departmentId) {
+      const dept = (await this.getDepartments()).find((d) => d.id === input.departmentId);
+      if (!dept) throw new ApiError("Selected department does not exist.", 400);
+      names.department = dept.name;
+    }
+    if (input.courseId) {
+      const course = (await this.getCourses()).find((c) => c.id === input.courseId);
+      if (!course) throw new ApiError("Selected course does not exist.", 400);
+      names.course = course.name;
+    }
+    return names;
+  },
+
   async createStudent(
     input: Omit<Student, "id" | "department" | "course"> & {
       department?: string;
@@ -1238,14 +1266,15 @@ export const dataStore = {
     }
   ): Promise<Student> {
     if (supabaseStore.isConfigured()) {
-      const supa = await supabaseStore.createStudent(input);
+      const names = await this.resolveProgramNames(input);
+      const supa = await supabaseStore.createStudent({ ...input, ...names });
       if (!supa) throw new Error("Database insertion failure: could not create student in Supabase.");
       return supa;
     }
     const dept = departments.find((d) => d.id === input.departmentId) || departments[0];
     const crs = courses.find((c) => c.id === input.courseId) || courses[0];
     const newStudent: Student = {
-      id: getNextId("student"),
+      id: nextId(students),
       ...input,
       department: input.department || dept.name,
       course: input.course || crs.name,
@@ -1257,7 +1286,13 @@ export const dataStore = {
 
   async updateStudent(id: number, input: Partial<Student>): Promise<Student | null> {
     if (supabaseStore.isConfigured()) {
-      return await supabaseStore.updateStudent(id, input);
+      const names = await this.resolveProgramNames(input);
+      const updated = await supabaseStore.updateStudent(id, { ...input, ...names });
+      if (updated) return updated;
+      // A database row that exists but failed to update must not look saved
+      if (await supabaseStore.getStudentById(id)) {
+        throw new ApiError("Could not save the student. Check for a duplicate USN or Student ID.", 409);
+      }
     }
     const student = students.find((s) => s.id === id);
     if (!student) return null;
@@ -1274,8 +1309,11 @@ export const dataStore = {
   },
 
   async deleteStudent(id: number): Promise<boolean> {
-    if (supabaseStore.isConfigured()) {
-      return await supabaseStore.deleteStudent(id);
+    if (supabaseStore.isConfigured() && (await supabaseStore.getStudentById(id))) {
+      if (!(await supabaseStore.deleteStudent(id))) return false;
+      // Drop the seed copy too, or getStudents() merges it back in
+      students = students.filter((s) => s.id !== id);
+      return true;
     }
     const index = students.findIndex((s) => s.id === id);
     if (index === -1) return false;
@@ -1317,7 +1355,7 @@ export const dataStore = {
       return created;
     }
     const newDept: Department = {
-      id: getNextId("department"),
+      id: nextId(departments),
       name: input.name,
       code: input.code.toUpperCase(),
       studentCount: 0,
@@ -1356,7 +1394,7 @@ export const dataStore = {
     }
     const dept = departments.find((d) => d.id === input.departmentId) || departments[0];
     const newCourse: Course = {
-      id: getNextId("course"),
+      id: nextId(courses),
       name: input.name,
       code: input.code.toUpperCase(),
       department: dept.name,
@@ -1409,7 +1447,7 @@ export const dataStore = {
     const dept = departments.find((d) => d.id === input.departmentId) || departments[0];
     const crs = courses.find((c) => c.id === input.courseId) || courses[0];
     const newSubj: Subject = {
-      id: getNextId("subject"),
+      id: nextId(subjects),
       code: input.code.toUpperCase(),
       name: input.name,
       course: crs.name,
@@ -1457,7 +1495,7 @@ export const dataStore = {
       return supa;
     }
     const newExam: Examination = {
-      id: getNextId("examination"),
+      id: nextId(examinations),
       ...input,
       subjectCount: input.subjects?.length || 0,
       status: input.status || "Draft",
@@ -1499,7 +1537,7 @@ export const dataStore = {
       }
     }
     const disk = loadDiskHallTickets();
-    if (disk.length > 0) hallTickets = disk;
+    if (disk) hallTickets = disk;
 
     for (const loc of hallTickets) {
       if (!list.some((item) => item.studentId === loc.studentId && item.examinationId === loc.examinationId)) {
@@ -1529,7 +1567,7 @@ export const dataStore = {
       }
     }
     const disk = loadDiskHallTickets();
-    if (disk.length > 0) hallTickets = disk;
+    if (disk) hallTickets = disk;
 
     const ticket = hallTickets.find((t) => t.id === id);
     if (!ticket) return null;
@@ -1550,7 +1588,7 @@ export const dataStore = {
       }
     }
     const disk = loadDiskHallTickets();
-    if (disk.length > 0) hallTickets = disk;
+    if (disk) hallTickets = disk;
 
     const results = hallTickets.filter((t) => t.studentId === studentId);
     for (const loc of results) {
@@ -1569,37 +1607,37 @@ export const dataStore = {
   async generateHallTickets(
     examinationId: number,
     studentIds: number[],
-    overrideEligibility = false
+    overrideEligibility = false,
+    application?: ExamApplication
   ): Promise<{ generated: HallTicket[]; skipped: { student: Student; reason: string }[] }> {
-    const isSupa = supabaseStore.isConfigured();
     const curSettings = await this.getSettings();
+    const exam = await this.getExaminationById(examinationId);
+    if (!exam) throw new ApiError(`Examination record ${examinationId} not found.`, 404);
 
-    let exam: Examination | null = null;
-    let allStudents: Student[] = [];
-    let currentTickets: HallTicket[] = [];
-
-    if (isSupa) {
-      exam = await supabaseStore.getExaminationById(examinationId);
-      allStudents = (await supabaseStore.getStudents()) || [];
-      currentTickets = (await supabaseStore.getHallTickets()) || [];
-    } else {
-      exam = examinations.find((e) => e.id === examinationId) || null;
-      allStudents = students;
-      currentTickets = hallTickets;
-    }
-
-    if (!exam) {
-      throw new Error(`Examination record ${examinationId} not found.`);
-    }
-
+    const allStudents = await this.getStudents();
+    const knownTickets = await this.getHallTickets();
     const generated: HallTicket[] = [];
     const skipped: { student: Student; reason: string }[] = [];
 
-    for (const sId of studentIds) {
+    // Arrear papers from the application are printed on the same ticket
+    const ticketSubjects = [...(exam.subjects || [])];
+    for (const arrear of application?.arrears || []) {
+      if (!ticketSubjects.some((s) => s.subjectCode === arrear.subjectCode)) {
+        ticketSubjects.push({
+          subjectCode: arrear.subjectCode,
+          subjectName: `${arrear.subjectName} (Arrear)`,
+          examDate: exam.endDate,
+          startTime: "14:00",
+          endTime: "17:00",
+          room: "Hall C-201",
+        });
+      }
+    }
+
+    for (const sId of new Set(studentIds)) {
       const student = allStudents.find((s) => s.id === sId);
       if (!student) continue;
 
-      // Eligibility checks
       const isAttendanceShort = student.attendancePercentage < curSettings.minAttendance;
       const isFeePending = student.feeStatus !== "Cleared";
 
@@ -1613,24 +1651,15 @@ export const dataStore = {
         continue;
       }
 
-      // Check if ticket already exists
-      const existing = currentTickets.find(
-        (t) => t.studentId === student.id && t.examinationId === exam!.id
-      );
+      const existing = knownTickets.find((t) => t.studentId === student.id && t.examinationId === exam.id);
       if (existing) {
         generated.push(existing);
         continue;
       }
 
-      const ticketNum = `HT-25-${String(currentTickets.length + generated.length + 1).padStart(4, "0")}`;
-      const verifyCode = `RVHT-25-${student.usn}`;
-      const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-      const qrDataUrl = await generateQrDataUrl(
-        `${appUrl}/verify/${verifyCode}`
-      );
-
-      const ticketPayload: Omit<HallTicket, "id"> = {
-        number: ticketNum,
+      const verifyCode = createVerifyCode(student.usn);
+      const payload: Omit<HallTicket, "id"> = {
+        number: nextTicketNumber(knownTickets),
         studentId: student.id,
         studentName: student.name,
         usn: student.usn,
@@ -1638,35 +1667,27 @@ export const dataStore = {
         department: student.department,
         semester: student.semester,
         section: student.section,
-        photoUrl: student.photoUrl,
+        photoUrl: application?.photoUrl || student.photoUrl,
         examinationId: exam.id,
         examinationName: exam.name,
         academicYear: exam.academicYear,
         center: exam.center,
         verifyCode,
-        qrDataUrl,
+        qrDataUrl: await generateQrDataUrl(`${getAppUrl()}/verify/${verifyCode}`),
         generatedAt: new Date().toISOString(),
         status: "Valid",
-        subjects: exam.subjects,
+        subjects: ticketSubjects,
       };
 
-      if (isSupa) {
-        const createdSupa = await supabaseStore.createHallTicket(ticketPayload);
-        if (createdSupa) {
-          generated.push(createdSupa);
-          continue;
-        } else {
-          throw new Error(`Failed to issue hall ticket for USN ${student.usn} in database.`);
-        }
+      let ticket = supabaseStore.isConfigured() ? await supabaseStore.createHallTicket(payload) : null;
+      if (!ticket) {
+        // Not in the database (e.g. a seed student without a row there): keep it on disk
+        ticket = { id: nextId([...knownTickets, ...hallTickets]), ...payload };
+        hallTickets.push(ticket);
+        saveDiskHallTickets(hallTickets);
       }
-
-      const localTicket: HallTicket = {
-        id: getNextId("hallTicket"),
-        ...ticketPayload,
-      };
-
-      hallTickets.push(localTicket);
-      generated.push(localTicket);
+      knownTickets.push(ticket);
+      generated.push(ticket);
     }
 
     return { generated, skipped };
@@ -1681,36 +1702,20 @@ export const dataStore = {
       return { valid: false, hallTicket: null, message: "Verification code required" };
     }
 
-    if (supabaseStore.isConfigured()) {
-      const ticket = await supabaseStore.getHallTicketByVerifyCode(code);
-      if (!ticket) {
-        return {
-          valid: false,
-          hallTicket: null,
-          message: "No authentic examination document found matching this verification code.",
-        };
-      }
-
-      if (!ticket.qrDataUrl) {
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-        ticket.qrDataUrl = await generateQrDataUrl(
-          `${appUrl}/verify/${ticket.verifyCode}`
-        );
-      }
-      return {
-        valid: ticket.status === "Valid",
-        hallTicket: ticket,
-        message:
-          ticket.status === "Valid"
-            ? "Official document verified. Issued by the Autonomous Examination Office."
-            : "Document has been revoked or suspended by the Controller of Examinations.",
-      };
-    }
-
     const cleanCode = code.trim().toLowerCase();
-    const ticket = hallTickets.find(
-      (t) => t.verifyCode.toLowerCase() === cleanCode || t.number.toLowerCase() === cleanCode
-    );
+    let ticket: HallTicket | null = null;
+    if (supabaseStore.isConfigured()) {
+      ticket = await supabaseStore.getHallTicketByVerifyCode(code);
+    }
+    if (!ticket) {
+      // Tickets issued through the disk fallback must verify too
+      const disk = loadDiskHallTickets();
+      if (disk) hallTickets = disk;
+      ticket =
+        hallTickets.find(
+          (t) => t.verifyCode.toLowerCase() === cleanCode || t.number.toLowerCase() === cleanCode
+        ) || null;
+    }
 
     if (!ticket) {
       return {
@@ -1754,7 +1759,7 @@ export const dataStore = {
 
     if (plans.length === 0) {
       const disk = loadDiskSeatingPlans();
-      if (disk.length > 0) {
+      if (disk) {
         seatingPlans = disk;
       }
       let result = [...seatingPlans];
@@ -1780,7 +1785,7 @@ export const dataStore = {
       }
     }
     const disk = loadDiskSeatingPlans();
-    if (disk.length > 0) seatingPlans = disk;
+    if (disk) seatingPlans = disk;
     const plan = seatingPlans.find((p) => p.id === id);
     return plan ? { ...plan } : null;
   },
@@ -1797,7 +1802,7 @@ export const dataStore = {
 
     const now = new Date().toISOString();
     const disk = loadDiskSeatingPlans();
-    if (disk.length > 0) seatingPlans = disk;
+    if (disk) seatingPlans = disk;
 
     if (input.id) {
       const idx = seatingPlans.findIndex((p) => p.id === input.id);
@@ -1826,22 +1831,23 @@ export const dataStore = {
   },
 
   async deleteSeatingPlan(id: number): Promise<boolean> {
+    let deletedRemote = false;
     if (supabaseStore.isConfigured()) {
       try {
-        await supabaseStore.deleteSeatingPlan(id);
+        deletedRemote = await supabaseStore.deleteSeatingPlan(id);
       } catch (err) {
         console.warn("Supabase deleteSeatingPlan error:", err);
       }
     }
     const disk = loadDiskSeatingPlans();
-    if (disk.length > 0) seatingPlans = disk;
+    if (disk) seatingPlans = disk;
     const idx = seatingPlans.findIndex((p) => p.id === id);
     if (idx !== -1) {
       seatingPlans.splice(idx, 1);
       saveDiskSeatingPlans(seatingPlans);
       return true;
     }
-    return false;
+    return deletedRemote;
   },
 
   // =========================================================================
@@ -1858,7 +1864,7 @@ export const dataStore = {
       }
     }
     const disk = loadDiskBroadcasts();
-    if (disk.length > 0) broadcasts = disk;
+    if (disk) broadcasts = disk;
 
     for (const b of broadcasts) {
       if (!list.some((item) => item.id === b.id || (item.semester === b.semester && item.examinationId === b.examinationId))) {
@@ -1882,9 +1888,9 @@ export const dataStore = {
     courseId?: number;
     actorId?: string;
   }): Promise<BroadcastNotice> {
-    const exam = examinations.find((e) => e.id === Number(input.examinationId));
+    const exam = await this.getExaminationById(Number(input.examinationId));
     const disk = loadDiskBroadcasts();
-    if (disk.length > 0) broadcasts = disk;
+    if (disk) broadcasts = disk;
 
     const existingIdx = broadcasts.findIndex(
       (b) => b.examinationId === Number(input.examinationId) && b.semester === Number(input.semester)
@@ -1904,7 +1910,7 @@ export const dataStore = {
       resultNotice = broadcasts[existingIdx];
     } else {
       resultNotice = {
-        id: getNextId("broadcast"),
+        id: nextId(broadcasts),
         examinationId: Number(input.examinationId),
         examinationName: exam?.name || `${input.semester}th Semester Examination`,
         semester: Number(input.semester),
@@ -1943,44 +1949,32 @@ export const dataStore = {
   },
 
   async toggleBroadcast(id: number, isOpen: boolean): Promise<BroadcastNotice | null> {
-    const disk = loadDiskBroadcasts();
-    if (disk.length > 0) broadcasts = disk;
+    const target = (await this.getBroadcasts()).find((b) => b.id === id);
+    if (!target) return null;
 
-    const notice = broadcasts.find((b) => b.id === id);
-    if (notice) {
-      notice.isOpen = isOpen;
-      saveDiskBroadcasts(broadcasts);
+    // The disk copy may have a different id, so match it by exam and semester
+    for (const b of broadcasts) {
+      if (b.examinationId === target.examinationId && b.semester === target.semester) b.isOpen = isOpen;
     }
+    saveDiskBroadcasts(broadcasts);
 
     if (supabaseStore.isConfigured()) {
-      try {
-        await supabaseStore.toggleBroadcast(id, isOpen);
-      } catch (err) {
-        console.warn("Supabase toggleBroadcast error:", err);
-      }
+      const updated = await supabaseStore.toggleBroadcast(id, isOpen);
+      if (updated) return updated;
     }
-
-    return notice ? { ...notice } : null;
+    return { ...target, isOpen };
   },
 
   async deleteBroadcast(id: number): Promise<boolean> {
-    const disk = loadDiskBroadcasts();
-    if (disk.length > 0) broadcasts = disk;
+    const target = (await this.getBroadcasts()).find((b) => b.id === id);
+    if (!target) return false;
 
-    const idx = broadcasts.findIndex((b) => b.id === id);
-    if (idx !== -1) {
-      broadcasts.splice(idx, 1);
-      saveDiskBroadcasts(broadcasts);
-    }
+    broadcasts = broadcasts.filter(
+      (b) => !(b.examinationId === target.examinationId && b.semester === target.semester)
+    );
+    saveDiskBroadcasts(broadcasts);
 
-    if (supabaseStore.isConfigured()) {
-      try {
-        await supabaseStore.deleteBroadcast(id);
-      } catch (err) {
-        console.warn("Supabase deleteBroadcast error:", err);
-      }
-    }
-
+    if (supabaseStore.isConfigured()) await supabaseStore.deleteBroadcast(id);
     return true;
   },
 
@@ -2004,7 +1998,7 @@ export const dataStore = {
       }
     }
     const disk = loadDiskApplications();
-    if (disk.length > 0) examApplications = disk;
+    if (disk) examApplications = disk;
 
     for (const app of examApplications) {
       if (!list.some((item) => item.id === app.id || (item.studentId === app.studentId && item.examinationId === app.examinationId))) {
@@ -2035,6 +2029,12 @@ export const dataStore = {
     return result;
   },
 
+  // Another server instance may have written since this one last read the file
+  reloadApplications(): void {
+    const disk = loadDiskApplications();
+    if (disk) examApplications = disk;
+  },
+
   async getApplicationById(id: number): Promise<ExamApplication | null> {
     if (supabaseStore.isConfigured()) {
       try {
@@ -2045,7 +2045,7 @@ export const dataStore = {
       }
     }
     const disk = loadDiskApplications();
-    if (disk.length > 0) examApplications = disk;
+    if (disk) examApplications = disk;
     const app = examApplications.find((a) => a.id === id);
     return app ? { ...app } : null;
   },
@@ -2076,10 +2076,13 @@ export const dataStore = {
         console.warn("Supabase submitExamApplication error, using disk fallback:", err);
       }
     }
-    const student = students.find((s) => s.id === Number(input.studentId));
-    if (!student) throw new Error("Student not found");
+    const student = await this.getStudentById(Number(input.studentId));
+    if (!student) throw new ApiError("Student not found", 404);
 
-    const exam = examinations.find((e) => e.id === Number(input.examinationId)) || examinations[0];
+    const exam = await this.getExaminationById(Number(input.examinationId));
+    if (!exam) throw new ApiError("Examination not found", 404);
+
+    this.reloadApplications();
     const now = new Date().toISOString();
 
     // Check if application already exists for this student & exam
@@ -2111,8 +2114,8 @@ export const dataStore = {
     }
 
     const newApp: ExamApplication = {
-      id: getNextId("examApplication"),
-      applicationNumber: `APP-25-${String(examApplications.length + 1).padStart(3, "0")}`,
+      id: nextId(examApplications),
+      applicationNumber: `APP-${getOffsetDate(0).slice(2, 4)}-${String(nextId(examApplications)).padStart(3, "0")}`,
       examinationId: exam.id,
       examinationName: exam.name,
       studentId: student.id,
@@ -2157,11 +2160,15 @@ export const dataStore = {
     if (supabaseStore.isConfigured()) {
       try {
         const updated = await supabaseStore.updateAccountsFeeStatus(applicationId, statusUpdate, actorId || "accounts-system");
-        if (updated) return updated;
+        if (updated) {
+          await this.syncStudentFeeStatus(updated);
+          return updated;
+        }
       } catch (err) {
         console.warn("Supabase updateAccountsFeeStatus error, using disk fallback:", err);
       }
     }
+    this.reloadApplications();
     const idx = examApplications.findIndex((a) => a.id === applicationId);
     if (idx === -1) return null;
 
@@ -2174,25 +2181,9 @@ export const dataStore = {
       updatedAt: now,
     };
 
-    // Determine if all dues are cleared
-    const collegeCleared = mergedStatus.collegeFees === "No Due";
-    const hostelCleared = mergedStatus.hostelFees === "No Due" || mergedStatus.hostelFees === "N/A";
-    const busCleared = mergedStatus.busFees === "No Due" || mergedStatus.busFees === "N/A";
-    const fineCleared = mergedStatus.fine === "Paid" || mergedStatus.fine === "N/A";
-
-    const allCleared = collegeCleared && hostelCleared && busCleared && fineCleared;
-
-    let nextStage: ExamApplicationStage = app.stage;
-    if (allCleared) {
-      nextStage = "ACCOUNTS_CLEARED";
-      // Update student record's fee status
-      const stu = students.find((s) => s.id === app.studentId);
-      if (stu) stu.feeStatus = "Cleared";
-    } else {
-      nextStage = "UNDER_ACCOUNTS_REVIEW";
-      const stu = students.find((s) => s.id === app.studentId);
-      if (stu) stu.feeStatus = "Pending";
-    }
+    const nextStage: ExamApplicationStage = areFeesCleared(mergedStatus)
+      ? "ACCOUNTS_CLEARED"
+      : "UNDER_ACCOUNTS_REVIEW";
 
     const updated: ExamApplication = {
       ...app,
@@ -2203,7 +2194,15 @@ export const dataStore = {
 
     examApplications[idx] = updated;
     saveDiskApplications(examApplications);
+    await this.syncStudentFeeStatus(updated);
     return updated;
+  },
+
+  // Eligibility and gate checks read the student register, so keep it in step
+  async syncStudentFeeStatus(app: ExamApplication): Promise<void> {
+    await this.updateStudent(app.studentId, {
+      feeStatus: areFeesCleared(app.accountsStatus) ? "Cleared" : "Pending",
+    });
   },
 
   async updatePrincipalApproval(
@@ -2223,6 +2222,7 @@ export const dataStore = {
         console.warn("Supabase updatePrincipalApproval error, using disk fallback:", err);
       }
     }
+    this.reloadApplications();
     const idx = examApplications.findIndex((a) => a.id === applicationId);
     if (idx === -1) return null;
 
@@ -2235,7 +2235,8 @@ export const dataStore = {
     } else if (approval.status === "Rejected") {
       nextStage = "REJECTED";
     } else {
-      nextStage = "ACCOUNTS_CLEARED";
+      // Withdrawing a decision must not clear fees that Accounts never cleared
+      nextStage = areFeesCleared(app.accountsStatus) ? "ACCOUNTS_CLEARED" : "UNDER_ACCOUNTS_REVIEW";
     }
 
     const updated: ExamApplication = {
@@ -2259,110 +2260,54 @@ export const dataStore = {
   async issueHallTicketForApplication(
     applicationId: number
   ): Promise<{ success: boolean; hallTicket: HallTicket; application: ExamApplication }> {
-    if (supabaseStore.isConfigured()) {
-      try {
-        const application = await supabaseStore.getApplicationById(applicationId);
-        if (application) {
-          if (!["ACCOUNTS_CLEARED", "PRINCIPAL_APPROVED", "HALL_TICKET_ISSUED"].includes(application.stage)) {
-            throw new Error("Hall ticket cannot be issued until Accounts clearance or an approved exception is recorded.");
-          }
-          const issued = await this.generateHallTickets(application.examinationId, [application.studentId]);
-          const hallTicket = issued.generated[0];
-          if (hallTicket) {
-            await supabaseStore.linkHallTicket(application.id, hallTicket.id);
-            const updated = await supabaseStore.getApplicationById(applicationId);
-            if (updated) return { success: true, hallTicket, application: updated };
-          }
-        }
-      } catch (e) {
-        console.warn("Supabase issueHallTicketForApplication error, falling back to disk:", e);
-      }
-    }
-    const idx = examApplications.findIndex((a) => a.id === applicationId);
-    if (idx === -1) throw new Error("Application not found");
+    const remoteApp = supabaseStore.isConfigured()
+      ? await supabaseStore.getApplicationById(applicationId)
+      : null;
+    const app = remoteApp || (await this.getApplicationById(applicationId));
+    if (!app) throw new ApiError("Application not found", 404);
 
-    const app = examApplications[idx];
-    const now = new Date().toISOString();
-
-    // Find student and exam
-    const student = students.find((s) => s.id === app.studentId);
-    const exam = examinations.find((e) => e.id === app.examinationId) || examinations[0];
-    if (!student) throw new Error("Student not found");
-
-    // Check if hall ticket already exists
-    let ticket = hallTickets.find(
-      (t) => t.studentId === student.id && t.examinationId === exam.id
-    );
-
-    if (ticket) {
-      ticket.qrDataUrl = await generateQrDataUrl(
-        `${getAppUrl()}/verify/${ticket.verifyCode}`
+    if (!["ACCOUNTS_CLEARED", "PRINCIPAL_APPROVED", "HALL_TICKET_ISSUED"].includes(app.stage)) {
+      throw new ApiError(
+        "Hall ticket cannot be issued until Accounts clearance or an approved exception is recorded.",
+        409
       );
     }
 
-    if (!ticket) {
-      // Build subjects including any arrears
-      const combinedSubjects = [...(exam.subjects || [])];
-      for (const arr of app.arrears || []) {
-        if (!combinedSubjects.some((s) => s.subjectCode === arr.subjectCode)) {
-          combinedSubjects.push({
-            subjectCode: arr.subjectCode,
-            subjectName: `${arr.subjectName} (Arrear)`,
-            examDate: exam.endDate,
-            startTime: "14:00",
-            endTime: "17:00",
-            room: "Hall C-201",
-          });
-        }
-      }
+    const student = await this.getStudentById(app.studentId);
+    if (!student) throw new ApiError("Student not found", 404);
 
-      const verifyCode = `RVHT-25-${student.usn}`;
-      const qrDataUrl = await generateQrDataUrl(
-        `${getAppUrl()}/verify/${verifyCode}`
+    const { minAttendance } = await this.getSettings();
+    const hasException = app.principalStatus.status === "Approved";
+    if (app.stage !== "HALL_TICKET_ISSUED" && student.attendancePercentage < minAttendance && !hasException) {
+      throw new ApiError(
+        `Attendance is ${student.attendancePercentage}% (minimum ${minAttendance}%). Principal approval is required.`,
+        409
       );
-
-      ticket = {
-        id: getNextId("hallTicket"),
-        number: `HT-25-${String(hallTickets.length + 1).padStart(4, "0")}`,
-        studentId: student.id,
-        studentName: student.name,
-        usn: student.usn,
-        course: student.course,
-        department: student.department,
-        semester: student.semester,
-        section: student.section,
-        photoUrl: app.photoUrl || student.photoUrl,
-        examinationId: exam.id,
-        examinationName: exam.name,
-        academicYear: exam.academicYear,
-        center: exam.center,
-        verifyCode,
-        qrDataUrl,
-        generatedAt: now,
-        status: "Valid",
-        subjects: combinedSubjects,
-      };
-
-      hallTickets.unshift(ticket);
-      saveDiskHallTickets(hallTickets);
     }
 
+    // Eligibility was decided above from the application itself
+    const { generated } = await this.generateHallTickets(app.examinationId, [app.studentId], true, app);
+    const ticket = generated[0];
+    if (!ticket) throw new ApiError("Hall ticket could not be generated.", 500);
+
+    if (remoteApp) {
+      const linked = await supabaseStore.linkHallTicket(app.id, ticket.id);
+      const updated = linked ? await supabaseStore.getApplicationById(app.id) : null;
+      if (!updated) throw new ApiError("Hall ticket was created but could not be linked to the application.", 502);
+      return { success: true, hallTicket: ticket, application: { ...updated, hallTicketNumber: ticket.number } };
+    }
+
+    this.reloadApplications();
     const updatedApp: ExamApplication = {
       ...app,
       stage: "HALL_TICKET_ISSUED",
       hallTicketId: ticket.id,
       hallTicketNumber: ticket.number,
-      updatedAt: now,
+      updatedAt: new Date().toISOString(),
     };
-
-    examApplications[idx] = updatedApp;
+    examApplications = examApplications.map((a) => (a.id === app.id ? updatedApp : a));
     saveDiskApplications(examApplications);
-    saveDiskHallTickets(hallTickets);
 
-    return {
-      success: true,
-      hallTicket: ticket,
-      application: updatedApp,
-    };
+    return { success: true, hallTicket: ticket, application: updatedApp };
   },
 };

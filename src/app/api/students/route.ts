@@ -7,6 +7,9 @@ import { assertRole } from "@/lib/auth/roles";
 
 export async function GET(req: NextRequest) {
   try {
+    const access = assertRole(await getAuthContext(req), ["ADMIN", "STAFF", "ACCOUNTS", "PRINCIPAL"]);
+    if (!access.allowed) throw new ApiError(access.reason || "Forbidden", 403);
+
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") || undefined;
     const semParam = searchParams.get("semester");

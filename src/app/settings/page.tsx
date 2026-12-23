@@ -52,6 +52,9 @@ export default function SettingsPage() {
       if (res.ok) {
         setSavedSuccess(true);
         setTimeout(() => setSavedSuccess(false), 3000);
+      } else {
+        const err = await res.json().catch(() => null);
+        alert(err?.error || "Settings could not be saved.");
       }
     } catch (err) {
       console.error("Save settings error:", err);

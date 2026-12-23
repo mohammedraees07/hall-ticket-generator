@@ -16,6 +16,17 @@ import type {
   PrincipalApprovalStatus,
   ArrearSubject,
 } from "@/lib/data-store";
+import { areFeesCleared } from "@/lib/fees";
+
+// , ( ) and quotes break out of a PostgREST filter value. "_" matches any one
+// character, so the result is a superset that dataStore filters exactly.
+const toSearchPattern = (search: string) => search.replace(/[,()"\\%*]/g, "_");
+
+// Deadlines are entered as dates and run to the end of that day in India
+const toClosesAt = (deadline: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? `${deadline}T23:59:59+05:30` : deadline;
+const toDeadline = (closesAt: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(closesAt));
 
 /**
  * Executes queries directly against Supabase PostgreSQL tables.
@@ -40,20 +51,31 @@ export const supabaseStore = {
       id: Number(row.id), examinationId: row.examination_id,
       examinationName: row.examinations?.name || "Examination",
       semester: row.semester, title: row.title, description: row.description || "",
-      deadline: row.closes_at, isOpen: row.is_open, announcedAt: row.created_at,
+      deadline: toDeadline(row.closes_at), isOpen: row.is_open, announcedAt: row.created_at,
     }));
   },
 
   async createBroadcast(input: { examinationId: number; semester: number; title: string; description?: string; deadline: string; academicYear: string; courseId?: number; actorId: string }): Promise<BroadcastNotice | null> {
     const supabase = getSupabaseServer();
     if (!supabase) return null;
-    const { data, error } = await supabase.from("exam_application_windows").insert({
+    const values = {
       examination_id: input.examinationId, semester: input.semester, title: input.title,
-      description: input.description || "", closes_at: input.deadline, is_open: true,
-      academic_year: input.academicYear, course_id: input.courseId || null, created_by: input.actorId,
-    }).select("*, examinations(name)").single();
-    if (error || !data) return null;
-    return { id: Number(data.id), examinationId: data.examination_id, examinationName: data.examinations?.name || "Examination", semester: data.semester, title: data.title, description: data.description || "", deadline: data.closes_at, isOpen: data.is_open, announcedAt: data.created_at };
+      description: input.description || "", closes_at: toClosesAt(input.deadline), is_open: true,
+      academic_year: input.academicYear, course_id: input.courseId || null, updated_at: new Date().toISOString(),
+    };
+    // Broadcasting again for the same exam and semester updates the existing notice
+    const { data: existing } = await supabase.from("exam_application_windows").select("id")
+      .eq("examination_id", input.examinationId).eq("semester", input.semester)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const write = existing
+      ? supabase.from("exam_application_windows").update(values).eq("id", existing.id)
+      : supabase.from("exam_application_windows").insert({ ...values, created_by: input.actorId });
+    const { data, error } = await write.select("*, examinations(name)").single();
+    if (error || !data) {
+      console.error("Supabase createBroadcast error:", error);
+      return null;
+    }
+    return { id: Number(data.id), examinationId: data.examination_id, examinationName: data.examinations?.name || "Examination", semester: data.semester, title: data.title, description: data.description || "", deadline: toDeadline(data.closes_at), isOpen: data.is_open, announcedAt: data.created_at };
   },
 
   async toggleBroadcast(id: number, isOpen: boolean): Promise<BroadcastNotice | null> {
@@ -61,7 +83,7 @@ export const supabaseStore = {
     if (!supabase) return null;
     const { data, error } = await supabase.from("exam_application_windows").update({ is_open: isOpen, updated_at: new Date().toISOString() }).eq("id", id).select("*, examinations(name)").single();
     if (error || !data) return null;
-    return { id: Number(data.id), examinationId: data.examination_id, examinationName: data.examinations?.name || "Examination", semester: data.semester, title: data.title, description: data.description || "", deadline: data.closes_at, isOpen: data.is_open, announcedAt: data.created_at };
+    return { id: Number(data.id), examinationId: data.examination_id, examinationName: data.examinations?.name || "Examination", semester: data.semester, title: data.title, description: data.description || "", deadline: toDeadline(data.closes_at), isOpen: data.is_open, announcedAt: data.created_at };
   },
 
   async deleteBroadcast(id: number): Promise<boolean> {
@@ -106,7 +128,7 @@ export const supabaseStore = {
   async submitExamApplication(input: { studentId: number; examinationId: number; photoUrl?: string | null; feeReceiptUrl?: string | null; subjectsConfirmed: boolean; subjectIssueNote?: string; arrears: ArrearSubject[]; actorId: string }): Promise<ExamApplication | null> {
     const supabase = getSupabaseServer(); if (!supabase) return null;
     const existing = await supabase.from("exam_applications").select("id").eq("student_id", input.studentId).eq("examination_id", input.examinationId).maybeSingle();
-    const payload = { photo_url: input.photoUrl ?? null, fee_receipt_url: input.feeReceiptUrl ?? null, subjects_confirmed: input.subjectsConfirmed, subject_issue_note: input.subjectIssueNote || null, arrears: input.arrears, stage: "UNDER_ACCOUNTS_REVIEW", updated_at: new Date().toISOString() };
+    const payload = { ...(input.photoUrl ? { photo_url: input.photoUrl } : {}), ...(input.feeReceiptUrl ? { fee_receipt_url: input.feeReceiptUrl } : {}), subjects_confirmed: input.subjectsConfirmed, subject_issue_note: input.subjectIssueNote || null, arrears: input.arrears, stage: "UNDER_ACCOUNTS_REVIEW", updated_at: new Date().toISOString() };
     const write = existing.data ? supabase.from("exam_applications").update(payload).eq("id", existing.data.id) : supabase.from("exam_applications").insert({ ...payload, student_id: input.studentId, examination_id: input.examinationId, application_number: `APP-${crypto.randomUUID()}`, submitted_by: input.actorId });
     const { data, error } = await write.select("*, students(*), examinations(*), exam_application_decisions(*)").single();
     return error || !data ? null : this.mapApplication(data);
@@ -115,7 +137,7 @@ export const supabaseStore = {
     const supabase = getSupabaseServer(); if (!supabase) return null;
     const previous = await this.getApplicationById(applicationId); if (!previous) return null;
     const merged = { ...previous.accountsStatus, ...status };
-    const clear = merged.collegeFees === "No Due" && (merged.hostelFees === "No Due" || merged.hostelFees === "N/A") && (merged.busFees === "No Due" || merged.busFees === "N/A") && (merged.fine === "Paid" || merged.fine === "N/A");
+    const clear = areFeesCleared(merged);
     const stage = clear ? "ACCOUNTS_CLEARED" : "UNDER_ACCOUNTS_REVIEW";
     const { error: decisionError } = await supabase.from("exam_application_decisions").insert({ application_id: applicationId, decision_type: "ACCOUNTS_CLEARANCE", decision: clear ? "CLEARED" : "PENDING", college_fees: merged.collegeFees, hostel_fees: merged.hostelFees, bus_fees: merged.busFees, fine: merged.fine, decided_by: actorId });
     if (decisionError) return null;
@@ -124,7 +146,8 @@ export const supabaseStore = {
   },
   async updatePrincipalApproval(applicationId: number, approval: { status: "Pending" | "Approved" | "Rejected"; fineWaived?: boolean; fineWaiverNote?: string; rejectionReason?: string }, actorId: string): Promise<ExamApplication | null> {
     const supabase = getSupabaseServer(); if (!supabase) return null;
-    const stage = approval.status === "Approved" ? "PRINCIPAL_APPROVED" : approval.status === "Rejected" ? "REJECTED" : "ACCOUNTS_CLEARED";
+    const previous = await this.getApplicationById(applicationId); if (!previous) return null;
+    const stage = approval.status === "Approved" ? "PRINCIPAL_APPROVED" : approval.status === "Rejected" ? "REJECTED" : areFeesCleared(previous.accountsStatus) ? "ACCOUNTS_CLEARED" : "UNDER_ACCOUNTS_REVIEW";
     const reason = approval.status === "Rejected" ? approval.rejectionReason : approval.fineWaived ? `Fee waiver: ${approval.fineWaiverNote || "Approved"}` : approval.fineWaiverNote;
     const { error: decisionError } = await supabase.from("exam_application_decisions").insert({ application_id: applicationId, decision_type: "PRINCIPAL_EXCEPTION", decision: approval.status === "Approved" ? "APPROVED" : approval.status === "Rejected" ? "REJECTED" : "PENDING", reason: reason || null, decided_by: actorId });
     if (decisionError) return null;
@@ -188,7 +211,8 @@ export const supabaseStore = {
       query = query.eq("semester", filters.semester);
     }
     if (filters?.search) {
-      query = query.or(`name.ilike.%${filters.search}%,code.ilike.%${filters.search}%`);
+      const term = toSearchPattern(filters.search);
+      query = query.or(`name.ilike.%${term}%,code.ilike.%${term}%`);
     }
 
     const { data, error } = await query;
@@ -292,8 +316,9 @@ export const supabaseStore = {
       query = query.eq("department", filters.department);
     }
     if (filters?.search) {
+      const term = toSearchPattern(filters.search);
       query = query.or(
-        `name.ilike.%${filters.search}%,usn.ilike.%${filters.search}%,student_id.ilike.%${filters.search}%`
+        `name.ilike.%${term}%,usn.ilike.%${term}%,student_id.ilike.%${term}%,email.ilike.%${term}%`
       );
     }
 
@@ -421,7 +446,16 @@ export const supabaseStore = {
 
     const payload: Record<string, unknown> = {};
     if (updates.name) payload.name = updates.name;
-    if (updates.usn) payload.usn = updates.usn;
+    if (updates.usn) payload.usn = updates.usn.toUpperCase();
+    if (updates.studentId) payload.student_id = updates.studentId;
+    if (updates.dob) payload.dob = updates.dob;
+    if (updates.gender) payload.gender = updates.gender;
+    if (updates.address !== undefined) payload.address = updates.address;
+    if (updates.academicYear) payload.academic_year = updates.academicYear;
+    if (updates.departmentId) payload.department_id = updates.departmentId;
+    if (updates.department) payload.department = updates.department;
+    if (updates.courseId) payload.course_id = updates.courseId;
+    if (updates.course) payload.course = updates.course;
     if (updates.email) payload.email = updates.email;
     if (updates.phone) payload.phone = updates.phone;
     if (updates.semester) payload.semester = updates.semester;
@@ -740,7 +774,10 @@ export const supabaseStore = {
     const supabase = getSupabaseServer();
     if (!supabase) return null;
 
+    // Codes and numbers are letters, digits and hyphens. Anything else (such as
+    // % wildcards) could match tickets the caller does not have.
     const clean = code.trim();
+    if (!/^[A-Za-z0-9-]+$/.test(clean)) return null;
     const { data, error } = await supabase
       .from("hall_tickets")
       .select("*")
@@ -1118,13 +1155,29 @@ export const supabaseStore = {
     if (updates.registrarTypedSignature !== undefined) payload.registrar_typed_signature = updates.registrarTypedSignature;
     if (updates.minAttendance) payload.min_attendance = updates.minAttendance;
 
-    const { data, error } = await supabase
-      .from("college_settings")
-      .upsert({ id: 1, ...payload })
-      .select()
-      .single();
+    // update, not upsert: a partial upsert fails the NOT NULL columns
+    const save = (values: Record<string, unknown>) =>
+      supabase.from("college_settings").update(values).eq("id", 1).select().single();
 
-    if (error || !data) return null;
+    let { data, error } = await save(payload);
+    if (error?.code === "PGRST204") {
+      // The signature columns need the workflow migration. Without them, still
+      // save the base columns; dataStore keeps the rest on disk.
+      for (const column of [
+        "principal_signature_mode",
+        "principal_typed_signature",
+        "registrar_name",
+        "registrar_signature_url",
+        "registrar_signature_mode",
+        "registrar_typed_signature",
+      ]) {
+        delete payload[column];
+      }
+      if (Object.keys(payload).length === 0) return this.getSettings();
+      ({ data, error } = await save(payload));
+    }
+
+    if (error || !data) throw new Error(error?.message || "Could not update college_settings");
 
     return {
       collegeName: data.college_name,

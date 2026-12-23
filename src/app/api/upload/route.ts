@@ -25,8 +25,8 @@ export async function POST(req: NextRequest) {
 
     // Validate mime type
     const validTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    if (file.type && !validTypes.includes(file.type)) {
-      throw new ApiError("Invalid file format. Allowed formats: JPEG, PNG, WebP", 400);
+    if (!validTypes.includes(file.type)) {
+      throw new ApiError("Invalid file format. Allowed formats: JPEG, PNG, WebP, GIF", 400);
     }
 
     // Validate size (max 5MB)
@@ -59,7 +59,8 @@ export async function POST(req: NextRequest) {
         const signedUrlResponse = await fetch(`${supabaseUrl}/storage/v1/object/sign/${bucket}/${fileName}`, {
           method: "POST",
           headers: { Authorization: `Bearer ${supabaseKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ expiresIn: 3600 }),
+          // The URL is stored on the application and hall ticket, so it has to outlive the exam cycle
+          body: JSON.stringify({ expiresIn: 60 * 60 * 24 * 365 }),
         });
         if (!signedUrlResponse.ok) throw new ApiError("Upload succeeded but a secure file URL could not be created", 502);
         const signed = await signedUrlResponse.json() as { signedURL?: string };

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/lib/auth/auth-context";
+import { getTodayIst } from "@/lib/utils";
 import {
   LayoutGrid,
   Printer,
@@ -26,7 +27,7 @@ import {
 import { type SeatingPlan, type Bench, type Seat, type Student, type Examination, type CollegeSettings } from "@/lib/data-store";
 
 export default function SeatingPage() {
-  const { role, isStudent } = useAuth();
+  const { role } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [plans, setPlans] = useState<SeatingPlan[]>([]);
@@ -35,7 +36,7 @@ export default function SeatingPage() {
   const [roomName, setRoomName] = useState("Hall C-201");
   const [examinationId, setExaminationId] = useState<number>(1);
   const [examinationName, setExaminationName] = useState("IV Semester End Semester Regular Examinations");
-  const [examDate, setExamDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [examDate, setExamDate] = useState(() => getTodayIst());
   const [session, setSession] = useState("09:30 AM – 12:30 PM");
 
   const [totalBenches, setTotalBenches] = useState<number>(10);
@@ -488,7 +489,7 @@ export default function SeatingPage() {
     }, 150);
   };
 
-  if (isStudent) {
+  if (role !== "ADMIN" && role !== "STAFF") {
     return (
       <AppLayout>
         <div className="max-w-md mx-auto my-16 text-center space-y-4">

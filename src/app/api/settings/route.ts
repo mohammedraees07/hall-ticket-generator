@@ -17,13 +17,20 @@ export async function GET() {
 export async function PUT(req: NextRequest) {
   try {
     const auth = await getAuthContext(req);
-    const roleCheck = assertRole(auth, ["ADMIN"]);
+    const roleCheck = assertRole(auth, ["ADMIN", "PRINCIPAL"]);
     if (!roleCheck.allowed) {
-      throw new ApiError(roleCheck.reason || "Forbidden: Only administrators can update settings", 403);
+      throw new ApiError(roleCheck.reason || "Forbidden: Only administrators and the Principal can update settings", 403);
     }
 
     const body = await req.json();
-    const validated = collegeSettingsSchema.partial().parse(body);
+    let validated = collegeSettingsSchema.partial().parse(body);
+
+    // The Principal manages their own signature and seal, nothing else
+    if (auth?.role === "PRINCIPAL") {
+      validated = Object.fromEntries(
+        Object.entries(validated).filter(([key]) => /^(principal|seal)/.test(key))
+      );
+    }
 
     const updated = await dataStore.updateSettings(validated);
     return NextResponse.json(updated);

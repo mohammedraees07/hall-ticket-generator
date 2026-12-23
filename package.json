@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "npx tsx tests/workflow.test.ts"
+    "test": "npx tsx tests/workflow.test.ts",
+    "demo:seed": "npx tsx --env-file=.env scripts/seed-demo.ts",
+    "demo:passwords": "node --env-file=.env scripts/set-login-passwords.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

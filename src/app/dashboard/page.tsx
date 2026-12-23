@@ -19,7 +19,6 @@ import {
   Building2,
   ArrowRight,
   ExternalLink,
-  PlusCircle,
   FileCheck2,
 } from "lucide-react";
 
@@ -90,31 +89,24 @@ export default function DashboardPage() {
         {/* Page Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-[10px] font-mono uppercase tracking-widest text-[var(--muted-foreground)]">
-                Controller of Examinations
-              </span>
-            </div>
-            <h2 className="text-2xl font-bold tracking-tight text-[var(--foreground)]">Autonomous Examination Command</h2>
-            <p className="text-xs text-[var(--muted-foreground)] mt-1">
-              Active verification, candidate eligibility compliance, and admit card issuing registers.
-            </p>
+            <h2 className="text-2xl font-bold tracking-tight text-[var(--foreground)]">Exam readiness</h2>
+            <p className="text-sm text-[var(--muted-foreground)] mt-1">Who can sit the exam, and which tickets are out.</p>
           </div>
           <div className="flex items-center gap-2">
             <Link href="/hall-tickets">
               <Button variant="primary">
-                <PlusCircle size={15} /> Issue New Admit Cards
+                <ClipboardCheck size={15} /> Issue hall tickets
               </Button>
             </Link>
           </div>
         </div>
 
-        {/* KPI Grid (Strictly 5px Border Radius & Charcoal Theme) */}
+        {/* Totals */}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* Total Candidates */}
           <Card className="p-5 hover:border-[var(--ring)] transition-colors">
             <div className="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
-              <span className="font-medium">Total Registered Candidates</span>
+              <span className="font-medium">Students</span>
               <Users size={16} className="text-[var(--muted-foreground)]" />
             </div>
             <div className="mt-3 text-3xl font-bold text-[var(--foreground)] font-mono tracking-tight">
@@ -123,7 +115,7 @@ export default function DashboardPage() {
             <div className="mt-3 flex items-center justify-between text-[11px] text-[var(--muted-foreground)] border-t border-[var(--border)] pt-2.5">
               <span>Across {totals?.departments ?? 0} departments</span>
               <Link href="/students" className="text-[var(--foreground)] hover:underline flex items-center gap-1 font-medium">
-                Register <ArrowRight size={11} />
+                View all <ArrowRight size={11} />
               </Link>
             </div>
           </Card>
@@ -131,21 +123,21 @@ export default function DashboardPage() {
           {/* Exam Eligible Candidates */}
           <Card className="p-5 hover:border-[var(--ring)] transition-colors">
             <div className="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
-              <span className="font-medium">Exam Eligible Candidates</span>
+              <span className="font-medium">Eligible</span>
               <FileCheck2 size={16} className="text-[var(--foreground)]" />
             </div>
             <div className="mt-3 text-3xl font-bold text-[var(--foreground)] font-mono tracking-tight">
               {totals?.eligibleStudents ?? 0}
             </div>
             <div className="mt-3 flex items-center justify-between text-[11px] text-[var(--muted-foreground)] border-t border-[var(--border)] pt-2.5">
-              <span>Attendance &ge; 75% & Fees Clear</span>
+              <span>Attendance met and fees cleared</span>
             </div>
           </Card>
 
           {/* Ineligible / Flagged Candidates */}
           <Card className="p-5 hover:border-[var(--ring)] transition-colors">
             <div className="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
-              <span className="font-medium">Flagged / Ineligible</span>
+              <span className="font-medium">Not eligible</span>
               <ShieldCheck size={16} className="text-[var(--foreground)]" />
             </div>
             <div className="mt-3 text-3xl font-bold text-[var(--foreground)] font-mono tracking-tight">
@@ -159,16 +151,16 @@ export default function DashboardPage() {
           {/* Issued Hall Tickets */}
           <Card className="p-5 hover:border-[var(--ring)] transition-colors">
             <div className="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
-              <span className="font-medium">Admit Cards Issued</span>
+              <span className="font-medium">Tickets issued</span>
               <ClipboardCheck size={16} className="text-[var(--foreground)]" />
             </div>
             <div className="mt-3 text-3xl font-bold text-[var(--foreground)] font-mono tracking-tight">
               {totals?.hallTickets ?? 0}
             </div>
             <div className="mt-3 flex items-center justify-between text-[11px] text-[var(--muted-foreground)] border-t border-[var(--border)] pt-2.5">
-              <span>With dynamic QR verification</span>
+              <span>Verifiable by QR code</span>
               <Link href="/hall-tickets" className="text-[var(--foreground)] hover:underline flex items-center gap-1 font-medium">
-                View Register <ArrowRight size={11} />
+                View all <ArrowRight size={11} />
               </Link>
             </div>
           </Card>
@@ -180,8 +172,8 @@ export default function DashboardPage() {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between p-5 border-b border-[var(--border)]">
               <div>
-                <CardTitle>Active Examination Schedules</CardTitle>
-                <CardDescription>Upcoming semester exam windows and test centers</CardDescription>
+                <CardTitle>Examinations</CardTitle>
+                <CardDescription>Dates and centres</CardDescription>
               </div>
               <Link href="/examinations">
                 <Button variant="secondary" size="sm">
@@ -219,12 +211,9 @@ export default function DashboardPage() {
           <Card>
             <CardHeader className="p-5 border-b border-[var(--border)] flex flex-row items-center justify-between">
               <div>
-                <CardTitle>Department Allotments</CardTitle>
-                <CardDescription>Live candidate enrollments by academic department</CardDescription>
+                <CardTitle>Students by branch</CardTitle>
+                <CardDescription>Share of all students</CardDescription>
               </div>
-              <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--muted-foreground)] px-2 py-0.5 rounded-[3px] bg-[var(--muted)] border border-[var(--border)]">
-                Live Register
-              </span>
             </CardHeader>
             <CardContent className="p-5 space-y-4">
               {data?.departmentCounts?.map((dept) => {
@@ -235,7 +224,7 @@ export default function DashboardPage() {
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-[var(--foreground)]">{dept.name}</span>
                       <span className="font-mono text-[var(--foreground)] font-semibold">
-                        {dept.count} {dept.count === 1 ? "candidate" : "candidates"}
+                        {dept.count} {dept.count === 1 ? "student" : "students"}
                       </span>
                     </div>
                     <div className="h-2 w-full rounded-[2px] bg-[var(--muted)] border border-[var(--border)] overflow-hidden">
@@ -255,12 +244,12 @@ export default function DashboardPage() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between border-b border-[var(--border)] p-5">
             <div>
-              <CardTitle>Recently Issued Admit Cards</CardTitle>
-              <CardDescription>Official examination documents with digital verification tokens</CardDescription>
+              <CardTitle>Recently issued tickets</CardTitle>
+              <CardDescription>Latest hall tickets</CardDescription>
             </div>
             <Link href="/hall-tickets">
               <Button variant="secondary" size="sm">
-                Open Register <ArrowRight size={13} />
+                View all <ArrowRight size={13} />
               </Button>
             </Link>
           </CardHeader>

@@ -120,7 +120,7 @@ export default function PrincipalSettingsPage() {
 
   return (
     <AppLayout>
-      <RoleGuard allowedRoles={["PRINCIPAL", "ADMIN"]}>
+      <RoleGuard allowedRoles={["PRINCIPAL"]}>
         <div className="max-w-4xl mx-auto space-y-6">
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1f2229] pb-4">

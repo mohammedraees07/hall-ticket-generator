@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dataStore } from "@/lib/data-store";
+import { dataStore, type ExamApplication } from "@/lib/data-store";
+import { areFeesCleared } from "@/lib/fees";
+import { getTicketStatus, isAttendanceShort } from "@/lib/ticket-status";
 import { getAuthContext } from "@/lib/auth/supabase-server";
 
 export interface AppNotification {
@@ -19,14 +21,16 @@ export async function GET(req: NextRequest) {
     const auth = await getAuthContext(req);
     const notifications: AppNotification[] = [];
 
-    const [broadcasts, applications] = await Promise.all([
+    const [broadcasts, applications, { minAttendance }] = await Promise.all([
       dataStore.getBroadcasts(),
       dataStore.getApplications(),
+      dataStore.getSettings(),
     ]);
+    const statusOf = (app: ExamApplication) => getTicketStatus(app, minAttendance);
 
     const activeBroadcasts = broadcasts.filter((b) => b.isOpen);
 
-    if (auth?.role === "ACCOUNTS" || auth?.role === "ADMIN") {
+    if (auth?.role === "ACCOUNTS") {
       // 1. Broadcast notifications for Accounts
       for (const b of activeBroadcasts) {
         notifications.push({
@@ -44,7 +48,7 @@ export async function GET(req: NextRequest) {
 
       // 2. Pending student fee reviews
       const pendingFees = applications.filter(
-        (app) => app.accountsStatus.collegeFees === "Pending" || app.stage === "UNDER_ACCOUNTS_REVIEW"
+        (app) => app.stage !== "HALL_TICKET_ISSUED" && !areFeesCleared(app.accountsStatus)
       );
 
       if (pendingFees.length > 0) {
@@ -62,7 +66,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    if (auth?.role === "PRINCIPAL" || auth?.role === "ADMIN") {
+    if (auth?.role === "PRINCIPAL") {
       // 1. Broadcast notification for Principal
       for (const b of activeBroadcasts) {
         notifications.push({
@@ -80,7 +84,10 @@ export async function GET(req: NextRequest) {
 
       // 2. Pending Principal approvals
       const pendingPrincipal = applications.filter(
-        (app) => app.principalStatus.status === "Pending"
+        (app) =>
+          app.stage !== "HALL_TICKET_ISSUED" &&
+          app.principalStatus.status === "Pending" &&
+          isAttendanceShort(app, minAttendance)
       );
 
       if (pendingPrincipal.length > 0) {
@@ -88,7 +95,7 @@ export async function GET(req: NextRequest) {
           id: `prin-pending-${pendingPrincipal.length}`,
           type: "principal_pending",
           title: `${pendingPrincipal.length} Endorsement(s) Awaiting Review`,
-          message: `${pendingPrincipal.length} candidate(s) awaiting Principal clearance, attendance condonation, or fine waiver.`,
+          message: `${pendingPrincipal.length} candidate(s) are below the minimum attendance and need your decision.`,
           timestamp: pendingPrincipal[0]?.appliedAt || new Date().toISOString(),
           link: "/principal",
           unread: true,
@@ -179,7 +186,7 @@ export async function GET(req: NextRequest) {
 
     if (auth?.role === "ADMIN" || auth?.role === "STAFF") {
       const readyToIssue = applications.filter(
-        (app) => app.stage === "ACCOUNTS_CLEARED" || app.stage === "PRINCIPAL_APPROVED"
+        (app) => statusOf(app).status === "ready"
       );
 
       if (readyToIssue.length > 0) {

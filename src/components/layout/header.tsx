@@ -4,13 +4,10 @@ import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth/auth-context";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
-  ShieldCheck,
   ClipboardCheck,
-  GraduationCap,
   Bell,
   CheckCircle2,
   AlertCircle,
@@ -35,7 +32,7 @@ interface AppNotification {
 
 export function Header() {
   const pathname = usePathname();
-  const { isStudent, isAccounts, isPrincipal, role } = useAuth();
+  const { role } = useAuth();
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -44,18 +41,19 @@ export function Header() {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const titleMap: Record<string, { title: string; subtitle: string }> = {
-    "/dashboard": { title: "Executive Dashboard", subtitle: "Live examination readiness & candidate compliance" },
+    "/dashboard": { title: "Overview", subtitle: "Exam readiness at a glance" },
     "/students": { title: "Student Register", subtitle: "Candidate records, attendance & fee clearance" },
     "/departments": { title: "Academic Departments", subtitle: "Institutional structure & student allocations" },
     "/courses": { title: "Degree Programs", subtitle: "Curricula & branch specifications" },
     "/subjects": { title: "Course Subjects", subtitle: "Syllabus courses & credit allotments" },
     "/examinations": { title: "Examination Windows", subtitle: "Active exam sessions & timetables" },
-    "/hall-tickets": { title: "Hall Ticket Generator", subtitle: "Admit card issuing & eligibility compliance" },
+    "/hall-tickets": { title: "Hall Tickets", subtitle: "Examination cell" },
     "/verification": { title: "Document Verification", subtitle: "Instant verification of official admit cards" },
     "/student-portal": { title: "Student Admit Card Portal", subtitle: "Candidate access to official examination documents" },
-    "/accounts": { title: "Accounts Section", subtitle: "Candidate fee status, dues clearance & fine review" },
-    "/principal": { title: "Principal Office", subtitle: "Examination application approvals & clearance endorsements" },
+    "/accounts": { title: "Accounts Section", subtitle: "Fee clearance" },
+    "/principal": { title: "Principal Office", subtitle: "Attendance and fee exceptions" },
     "/principal/settings": { title: "Principal Seal & Signature", subtitle: "Institutional rubber seal & digital endorsement setup" },
+    "/seating": { title: "Seating Plan", subtitle: "Rooms and bench allocation" },
     "/reports": { title: "Examination Reports", subtitle: "Readiness snapshots & candidate registers" },
     "/settings": { title: "Institution Settings", subtitle: "College identity, seals & digital signatures" },
     "/login": { title: "Institutional Sign In", subtitle: "Authentication & Role-Based Access" },
@@ -245,51 +243,6 @@ export function Header() {
             </div>
           )}
         </div>
-
-        {/* Primary Role Shortcuts */}
-        {(role === "ADMIN" || role === "STAFF") && (
-          <Link href="/verification">
-            <Button variant="outline" size="sm" className="h-8 px-2 sm:px-3 text-xs">
-              <ShieldCheck size={13} />
-              <span className="hidden sm:inline">Verify Admit Card</span>
-              <span className="sm:hidden">Verify</span>
-            </Button>
-          </Link>
-        )}
-
-        {isStudent ? (
-          <Link href="/student-portal">
-            <Button variant="primary" size="sm" className="h-8 px-2 sm:px-3 text-xs">
-              <GraduationCap size={13} />
-              <span className="hidden sm:inline">My Admit Card</span>
-              <span className="sm:hidden">Portal</span>
-            </Button>
-          </Link>
-        ) : isAccounts ? (
-          <Link href="/accounts">
-            <Button variant="primary" size="sm" className="h-8 px-2 sm:px-3 text-xs">
-              <ClipboardCheck size={13} />
-              <span className="hidden sm:inline">Fee Clearance</span>
-              <span className="sm:hidden">Fees</span>
-            </Button>
-          </Link>
-        ) : isPrincipal ? (
-          <Link href="/principal">
-            <Button variant="primary" size="sm" className="h-8 px-2 sm:px-3 text-xs">
-              <ClipboardCheck size={13} />
-              <span className="hidden sm:inline">Review Approvals</span>
-              <span className="sm:hidden">Approvals</span>
-            </Button>
-          </Link>
-        ) : (
-          <Link href="/hall-tickets">
-            <Button variant="primary" size="sm" className="h-8 px-2 sm:px-3 text-xs">
-              <ClipboardCheck size={13} />
-              <span className="hidden sm:inline">Issue Tickets</span>
-              <span className="sm:hidden">Issue</span>
-            </Button>
-          </Link>
-        )}
       </div>
     </header>
   );

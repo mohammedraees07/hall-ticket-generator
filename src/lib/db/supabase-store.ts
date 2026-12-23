@@ -16,7 +16,7 @@ import type {
   PrincipalApprovalStatus,
   ArrearSubject,
 } from "@/lib/data-store";
-import { areFeesCleared } from "@/lib/fees";
+import { areFeesCleared, resolveStage } from "@/lib/fees";
 
 // , ( ) and quotes break out of a PostgREST filter value. "_" matches any one
 // character, so the result is a superset that dataStore filters exactly.
@@ -101,28 +101,29 @@ export const supabaseStore = {
     return {
       id: Number(row.id), applicationNumber: row.application_number, examinationId: row.examination_id, examinationName: exam.name || "Examination",
       studentId: row.student_id, studentName: student.name || "Candidate", usn: student.usn || "", course: student.course || "", department: student.department || "",
-      branch: student.department || "", semester: student.semester || exam.semester || 0, section: student.section || "", academicYear: student.academic_year || exam.academic_year || "",
+      branch: student.departments?.code || student.department || "", semester: student.semester || exam.semester || 0, section: student.section || "", academicYear: student.academic_year || exam.academic_year || "",
+      attendancePercentage: student.attendance_percentage ?? undefined,
       photoUrl: row.photo_url, feeReceiptUrl: row.fee_receipt_url, subjectsConfirmed: row.subjects_confirmed, subjectIssueNote: row.subject_issue_note || undefined,
       arrears: (row.arrears || []) as ArrearSubject[], accountsStatus: { collegeFees: accounts?.college_fees || "Pending", hostelFees: accounts?.hostel_fees || "Pending", busFees: accounts?.bus_fees || "Pending", fine: accounts?.fine || "Pending", updatedAt: accounts?.decided_at },
-      principalStatus: { status: principal?.decision === "APPROVED" ? "Approved" : principal?.decision === "REJECTED" ? "Rejected" : "Pending", fineWaived: principal?.reason?.includes("waiver") || undefined, fineWaiverNote: principal?.reason || undefined, reviewedAt: principal?.decided_at },
+      principalStatus: { status: principal?.decision === "APPROVED" ? "Approved" : principal?.decision === "REJECTED" ? "Rejected" : "Pending", fineWaived: principal?.reason?.startsWith("Fee waiver") || undefined, fineWaiverNote: principal?.decision === "REJECTED" ? undefined : principal?.reason?.replace(/^(Fee waiver: )+/, "") || undefined, rejectionReason: principal?.decision === "REJECTED" ? principal?.reason || undefined : undefined, reviewedAt: principal?.decided_at },
       stage: row.stage, hallTicketId: row.hall_ticket_id || undefined, appliedAt: row.submitted_at, updatedAt: row.updated_at,
     };
   },
   async getApplications(filters?: { semester?: number; branch?: string; studentId?: number; usn?: string; stage?: string }): Promise<ExamApplication[] | null> {
     const supabase = getSupabaseServer(); if (!supabase) return null;
-    let query = supabase.from("exam_applications").select("*, students(*), examinations(*), exam_application_decisions(*)").order("updated_at", { ascending: false });
+    let query = supabase.from("exam_applications").select("*, students(*, departments(code)), examinations(*), exam_application_decisions(*)").order("updated_at", { ascending: false });
     if (filters?.studentId) query = query.eq("student_id", filters.studentId);
     if (filters?.stage) query = query.eq("stage", filters.stage);
     const { data, error } = await query; if (error || !data) return null;
     return data.map((row: any) => this.mapApplication(row)).filter((app) =>
       (!filters?.semester || app.semester === filters.semester) &&
       (!filters?.usn || app.usn.toLowerCase() === filters.usn.toLowerCase()) &&
-      (!filters?.branch || filters.branch === "ALL" || app.department.toLowerCase().includes(filters.branch.toLowerCase()))
+      (!filters?.branch || filters.branch === "ALL" || app.branch.toLowerCase() === filters.branch.toLowerCase() || app.department.toLowerCase().includes(filters.branch.toLowerCase()))
     );
   },
   async getApplicationById(id: number): Promise<ExamApplication | null> {
     const supabase = getSupabaseServer(); if (!supabase) return null;
-    const { data, error } = await supabase.from("exam_applications").select("*, students(*), examinations(*), exam_application_decisions(*)").eq("id", id).single();
+    const { data, error } = await supabase.from("exam_applications").select("*, students(*, departments(code)), examinations(*), exam_application_decisions(*)").eq("id", id).single();
     return error || !data ? null : this.mapApplication(data);
   },
   async submitExamApplication(input: { studentId: number; examinationId: number; photoUrl?: string | null; feeReceiptUrl?: string | null; subjectsConfirmed: boolean; subjectIssueNote?: string; arrears: ArrearSubject[]; actorId: string }): Promise<ExamApplication | null> {
@@ -130,7 +131,7 @@ export const supabaseStore = {
     const existing = await supabase.from("exam_applications").select("id").eq("student_id", input.studentId).eq("examination_id", input.examinationId).maybeSingle();
     const payload = { ...(input.photoUrl ? { photo_url: input.photoUrl } : {}), ...(input.feeReceiptUrl ? { fee_receipt_url: input.feeReceiptUrl } : {}), subjects_confirmed: input.subjectsConfirmed, subject_issue_note: input.subjectIssueNote || null, arrears: input.arrears, stage: "UNDER_ACCOUNTS_REVIEW", updated_at: new Date().toISOString() };
     const write = existing.data ? supabase.from("exam_applications").update(payload).eq("id", existing.data.id) : supabase.from("exam_applications").insert({ ...payload, student_id: input.studentId, examination_id: input.examinationId, application_number: `APP-${crypto.randomUUID()}`, submitted_by: input.actorId });
-    const { data, error } = await write.select("*, students(*), examinations(*), exam_application_decisions(*)").single();
+    const { data, error } = await write.select("*, students(*, departments(code)), examinations(*), exam_application_decisions(*)").single();
     return error || !data ? null : this.mapApplication(data);
   },
   async updateAccountsFeeStatus(applicationId: number, status: Partial<AccountsFeeStatus>, actorId: string): Promise<ExamApplication | null> {
@@ -138,7 +139,7 @@ export const supabaseStore = {
     const previous = await this.getApplicationById(applicationId); if (!previous) return null;
     const merged = { ...previous.accountsStatus, ...status };
     const clear = areFeesCleared(merged);
-    const stage = clear ? "ACCOUNTS_CLEARED" : "UNDER_ACCOUNTS_REVIEW";
+    const stage = resolveStage(merged, previous.principalStatus.status);
     const { error: decisionError } = await supabase.from("exam_application_decisions").insert({ application_id: applicationId, decision_type: "ACCOUNTS_CLEARANCE", decision: clear ? "CLEARED" : "PENDING", college_fees: merged.collegeFees, hostel_fees: merged.hostelFees, bus_fees: merged.busFees, fine: merged.fine, decided_by: actorId });
     if (decisionError) return null;
     const { error } = await supabase.from("exam_applications").update({ stage, updated_at: new Date().toISOString() }).eq("id", applicationId); if (error) return null;
@@ -147,7 +148,7 @@ export const supabaseStore = {
   async updatePrincipalApproval(applicationId: number, approval: { status: "Pending" | "Approved" | "Rejected"; fineWaived?: boolean; fineWaiverNote?: string; rejectionReason?: string }, actorId: string): Promise<ExamApplication | null> {
     const supabase = getSupabaseServer(); if (!supabase) return null;
     const previous = await this.getApplicationById(applicationId); if (!previous) return null;
-    const stage = approval.status === "Approved" ? "PRINCIPAL_APPROVED" : approval.status === "Rejected" ? "REJECTED" : areFeesCleared(previous.accountsStatus) ? "ACCOUNTS_CLEARED" : "UNDER_ACCOUNTS_REVIEW";
+    const stage = resolveStage(previous.accountsStatus, approval.status);
     const reason = approval.status === "Rejected" ? approval.rejectionReason : approval.fineWaived ? `Fee waiver: ${approval.fineWaiverNote || "Approved"}` : approval.fineWaiverNote;
     const { error: decisionError } = await supabase.from("exam_application_decisions").insert({ application_id: applicationId, decision_type: "PRINCIPAL_EXCEPTION", decision: approval.status === "Approved" ? "APPROVED" : approval.status === "Rejected" ? "REJECTED" : "PENDING", reason: reason || null, decided_by: actorId });
     if (decisionError) return null;

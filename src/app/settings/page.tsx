@@ -10,11 +10,10 @@ import { Input } from "@/components/ui/input";
 import { CollegeSeal } from "@/components/college-seal";
 import { SignatureCanvas } from "@/components/signature-canvas";
 import { type CollegeSettings } from "@/lib/data-store";
-import { useAuth } from "@/lib/auth/auth-context";
+import { RoleGuard } from "@/components/layout/role-guard";
 import { Settings, Save, CheckCircle2, ShieldCheck, PenTool, Stamp, Upload, RotateCcw } from "lucide-react";
 
 export default function SettingsPage() {
-  const { isStudent } = useAuth();
   const [settings, setSettings] = useState<CollegeSettings>({
     collegeName: "P A College of Engineering",
     collegeCode: "PACE / AUTONOMOUS EXAM CELL",
@@ -107,38 +106,9 @@ export default function SettingsPage() {
     }
   };
 
-  if (isStudent) {
-    return (
-      <AppLayout>
-        <div className="max-w-md mx-auto my-16 text-center space-y-4">
-          <Card className="rounded-[5px] border border-[#23262d] bg-[#131519] p-8 shadow-2xl">
-            <div className="h-12 w-12 rounded-[5px] bg-[#181a20] border border-[#2e323e] flex items-center justify-center mx-auto text-white mb-3">
-              <ShieldCheck size={22} />
-            </div>
-            <h3 className="text-base font-bold text-white">Administrator Access Required</h3>
-            <p className="text-xs text-[#8d929d] mt-1">
-              Institution Settings and Seal configuration are restricted to the Controller of Examinations and authorized administrative officers.
-            </p>
-            <div className="mt-6 flex flex-col gap-2">
-              <Link href="/student-portal">
-                <Button variant="primary" className="w-full">
-                  Return to Student Portal
-                </Button>
-              </Link>
-              <Link href="/login">
-                <Button variant="outline" className="w-full">
-                  Switch Account / Sign In as Admin
-                </Button>
-              </Link>
-            </div>
-          </Card>
-        </div>
-      </AppLayout>
-    );
-  }
-
   return (
     <AppLayout>
+      <RoleGuard allowedRoles={["ADMIN"]}>
       <div className="max-w-4xl space-y-6">
         <div>
           <div className="flex items-center gap-2 mb-1">
@@ -512,6 +482,7 @@ export default function SettingsPage() {
           </div>
         </form>
       </div>
+      </RoleGuard>
     </AppLayout>
   );
 }

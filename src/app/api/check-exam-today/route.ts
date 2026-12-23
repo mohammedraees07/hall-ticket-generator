@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dataStore, type ExamSubject, type HallTicket } from "@/lib/data-store";
+import { dataStore, type Examination, type ExamSubject, type HallTicket } from "@/lib/data-store";
+import { subjectsForDepartment } from "@/lib/exam-subjects";
 import { getAuthContext } from "@/lib/auth/supabase-server";
 import { getTodayIst } from "@/lib/utils";
 import { handleApiError, ApiError } from "@/lib/errors/api-error";
@@ -32,8 +33,11 @@ export async function GET(req: NextRequest) {
     const exams = await dataStore.getExaminations();
     const hallTickets = await dataStore.getHallTicketsByStudentId(student.id);
     const validTickets = hallTickets.filter((t) => t.status === "Valid");
+    const catalogue = await dataStore.getSubjects();
+    const papersOf = (exam?: Examination) =>
+      subjectsForDepartment(exam?.subjects || [], catalogue, student.department);
     const hasPaperOnDate = (t: HallTicket) =>
-      [...(exams.find((e) => e.id === t.examinationId)?.subjects || []), ...(t.subjects || [])].some(
+      [...papersOf(exams.find((e) => e.id === t.examinationId)), ...(t.subjects || [])].some(
         (s) => s.examDate === todayStr
       );
     const activeTicket = validTickets.find(hasPaperOnDate) || validTickets[0] || hallTickets[0] || null;
@@ -54,7 +58,7 @@ export async function GET(req: NextRequest) {
     // Subjects list: Synchronize with live active examination timetable
     let candidateSubjects: ExamSubject[] = [];
     if (activeExam?.subjects && activeExam.subjects.length > 0) {
-      candidateSubjects = [...activeExam.subjects];
+      candidateSubjects = [...papersOf(activeExam)];
       // If ticket has additional subjects (e.g. Arrears / Backlogs) not in the main exam, merge them
       if (activeTicket?.subjects) {
         for (const tSub of activeTicket.subjects) {

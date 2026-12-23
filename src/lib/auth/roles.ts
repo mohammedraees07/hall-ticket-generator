@@ -1,5 +1,14 @@
 export type UserRole = "ADMIN" | "STAFF" | "STUDENT" | "ACCOUNTS" | "PRINCIPAL";
 
+/** Where each role lands after signing in */
+export const ROLE_HOME: Record<UserRole, string> = {
+  ADMIN: "/dashboard",
+  STAFF: "/dashboard",
+  ACCOUNTS: "/accounts",
+  PRINCIPAL: "/principal",
+  STUDENT: "/student-portal",
+};
+
 export interface AuthContext {
   id: string;
   email: string;

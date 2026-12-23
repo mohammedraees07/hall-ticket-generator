@@ -4,7 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { Session, User } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "./supabase-client";
-import { UserRole } from "./roles";
+import { ROLE_HOME, UserRole } from "./roles";
 
 export interface AuthUser {
   id: string;
@@ -143,10 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: "This account has no portal role assigned. Contact the administrator." };
       }
 
-      if (signedIn.role === "ACCOUNTS") router.push("/accounts");
-      else if (signedIn.role === "PRINCIPAL") router.push("/principal");
-      else if (signedIn.role === "STUDENT") router.push("/student-portal");
-      else router.push("/dashboard");
+      router.push(ROLE_HOME[signedIn.role]);
       return { success: true };
     } finally {
       setLoading(false);

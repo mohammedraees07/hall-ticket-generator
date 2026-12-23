@@ -2,18 +2,32 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { ArrowRight, ClipboardCheck, Eye, EyeOff, QrCode, Wallet } from "lucide-react";
 import { useAuth } from "@/lib/auth/auth-context";
-import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { ShieldCheck, Lock, ArrowRight } from "lucide-react";
+import { CollegeSeal } from "@/components/college-seal";
+
+const STEPS = [
+  { icon: Wallet, title: "Fees cleared", text: "Accounts confirms that no dues are pending." },
+  { icon: ClipboardCheck, title: "Ticket issued", text: "The exam cell issues it to the student portal." },
+  { icon: QrCode, title: "Verified at the gate", text: "A QR code confirms each ticket is genuine." },
+];
+
+function Seal({ size }: { size: number }) {
+  return (
+    <div className="rounded-full bg-white p-1.5 shrink-0 flex items-center justify-center aspect-square">
+      <CollegeSeal collegeName="P A COLLEGE OF ENGINEERING" centerText="PACE" subText="EXAMINATION CELL" year="ESTD 1999" size={size} />
+    </div>
+  );
+}
 
 export default function LoginPage() {
   const { login, loading } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -25,95 +39,115 @@ export default function LoginPage() {
     try {
       const res = await login(email, password);
       if (!res.success) {
-        setError(res.error || "Authentication failed. Please verify your institutional email and password.");
+        setError(res.error || "Sign-in failed. Check your email and password.");
       }
     } catch {
-      setError("An unexpected error occurred during sign-in.");
+      setError("Could not sign in. Check your connection and try again.");
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)] flex flex-col justify-center items-center px-4 py-12 relative transition-colors">
-      {/* Top right Theme Toggle with circular ripple effect */}
-      <div className="absolute top-4 right-4">
-        <ThemeToggle />
-      </div>
-
-      <div className="w-full max-w-md space-y-6">
-        {/* Brand Header */}
-        <div className="text-center space-y-2">
-          
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--foreground)]">Autonomous Examination Portal</h1>
-          <p className="text-xs text-[var(--muted-foreground)]">
-            Sign in to access candidate registers, verification tokens, or your official admit card.
-          </p>
+    <div className="min-h-screen grid lg:grid-cols-[1.1fr_1fr] bg-[var(--background)] text-[var(--foreground)]">
+      <aside className="login-brand hidden lg:flex flex-col justify-between p-12 xl:p-16">
+        <div className="flex items-center gap-4">
+          <Seal size={76} />
+          <div>
+            <p className="text-lg font-semibold leading-tight">P A College of Engineering</p>
+            <p className="text-sm opacity-75 mt-1">Autonomous Examination Cell</p>
+          </div>
         </div>
 
-        {/* Credentials Form */}
-        <Card className="p-6 shadow-xl">
-          <CardHeader className="p-0 pb-4 mb-4 border-b border-[var(--border)]">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base text-[var(--foreground)]">Institutional Sign In</CardTitle>
-            </div>
-            <CardDescription className="text-xs text-[var(--muted-foreground)]">
-              Enter your authorized college email address and security password.
-            </CardDescription>
-          </CardHeader>
+        <div className="max-w-md">
+          <p className="text-4xl font-bold tracking-tight leading-[1.15]">Hall tickets, from application to exam gate.</p>
+          <ul className="mt-10 space-y-6">
+            {STEPS.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="flex gap-4">
+                <Icon size={20} className="mt-0.5 shrink-0 opacity-80" />
+                <div>
+                  <p className="font-semibold">{title}</p>
+                  <p className="text-sm opacity-75 mt-0.5">{text}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+        <p className="text-sm opacity-60">Mangaluru, Karnataka</p>
+      </aside>
+
+      <main className="relative flex flex-col justify-center px-6 py-16 sm:px-12">
+        <div className="absolute top-5 right-5">
+          <ThemeToggle />
+        </div>
+
+        <div className="w-full max-w-sm mx-auto">
+          <div className="lg:hidden flex items-center gap-3 mb-10">
+            <Seal size={52} />
+            <div>
+              <p className="font-semibold leading-tight">P A College of Engineering</p>
+              <p className="text-xs text-[var(--muted-foreground)] mt-0.5">Autonomous Examination Cell</p>
+            </div>
+          </div>
+
+          <h1 className="text-2xl font-bold tracking-tight">Sign in</h1>
+          <p className="text-sm text-[var(--muted-foreground)] mt-1.5">Use your college email. Students and staff sign in here.</p>
+
+          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
             {error && (
-              <div className="p-3 rounded-[4px] bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs leading-relaxed">
+              <p role="alert" className="rounded-[5px] border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm text-red-600 dark:text-red-400">
                 {error}
-              </div>
+              </p>
             )}
 
             <Input
-              label="Institutional Email"
+              label="Email"
+              aria-label="Email"
               type="email"
               required
-              placeholder="name@college.edu"
+              autoFocus
+              placeholder="name@pace.ac.in"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               autoComplete="email"
+              className="h-11 text-sm"
             />
 
-            <Input
-              label="Password"
-              type="password"
-              required
-              placeholder="••••••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-            />
+            <div className="relative">
+              <Input
+                label="Password"
+                aria-label="Password"
+                type={showPassword ? "text" : "password"}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                className="h-11 text-sm pr-11"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-0 bottom-0 h-11 w-11 flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
 
-            <Button type="submit" variant="primary" className="w-full h-10 mt-2" disabled={submitting || loading}>
-              <Lock size={13} />
-              {submitting ? "Authenticating..." : "Sign In to Portal"}
+            <Button type="submit" className="w-full h-11 text-sm" disabled={submitting || loading}>
+              {submitting ? "Signing in..." : "Sign in"}
             </Button>
           </form>
-        </Card>
 
-        {/* Public Student Verification Link */}
-        <div className="p-3.5 rounded-[5px] border border-[var(--border)] bg-[var(--card)] text-center transition-colors shadow-sm">
-          <p className="text-xs text-[var(--muted-foreground)]">
-            Want to verify student?{" "}
-            <Link
-              href="/verify"
-              className="font-bold text-[var(--foreground)] underline underline-offset-4 hover:opacity-80 transition-opacity inline-flex items-center gap-1"
-            >
-              Public Verify <ArrowRight size={13} />
+          <div className="mt-8 pt-6 border-t border-[var(--border)] flex items-center justify-between text-sm">
+            <span className="text-[var(--muted-foreground)]">Checking a hall ticket?</span>
+            <Link href="/verify" className="font-semibold inline-flex items-center gap-1.5 hover:underline underline-offset-4">
+              Verify without signing in <ArrowRight size={14} />
             </Link>
-          </p>
+          </div>
         </div>
-
-        {/* Footer */}
-        <div className="text-center text-[11px] text-[var(--muted-foreground)] font-mono">
-          Autonomous College Examination Division &middot; Official Verifiable System
-        </div>
-      </div>
+      </main>
     </div>
   );
 }

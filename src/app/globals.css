@@ -406,3 +406,9 @@ html:not(.dark) textarea {
     margin: 12mm 15mm;
   }
 }
+
+/* Login page brand panel: the navy of the college seal in both themes */
+.login-brand {
+  background-color: #14295c;
+  color: #ffffff;
+}

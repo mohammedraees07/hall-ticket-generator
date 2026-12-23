@@ -106,6 +106,9 @@ test("Workflow Security & Business Rules", async (t) => {
       actorId: "test-actor-1",
     });
 
+    // The seed application was already approved: start without a Principal decision
+    await dataStore.updatePrincipalApproval(app.id, { status: "Pending" });
+
     // Accounts clears fees
     const cleared = await dataStore.updateAccountsFeeStatus(
       app.id,
@@ -268,5 +271,44 @@ test("Workflow Security & Business Rules", async (t) => {
     const { id: _id, ...template } = (await dataStore.getStudentById(6))!;
     const created = await dataStore.createStudent({ ...template, usn: "1RV22CS500", studentId: "STU-500" });
     assert.notEqual(created.id, 6);
+  });
+
+  await t.test("15. Branch filter matches department codes", async () => {
+    const { getTicketStatus } = await import("../src/lib/ticket-status");
+    const app = await dataStore.submitExamApplication({ studentId: 5, examinationId: 1, subjectsConfirmed: true, arrears: [] });
+    assert.equal(app.branch, "ECE");
+    const ece = await dataStore.getApplications({ branch: "ECE" });
+    assert.ok(ece.length > 0 && ece.every((a) => a.branch === "ECE"));
+
+    const cleared = { ...app, accountsStatus: { collegeFees: "No Due", hostelFees: "N/A", busFees: "N/A", fine: "Paid" } } as typeof app;
+    assert.equal(getTicketStatus(app, 75).waitingOn, "Accounts");
+    assert.equal(getTicketStatus({ ...cleared, attendancePercentage: 80 }, 75).status, "ready");
+    assert.equal(getTicketStatus({ ...cleared, attendancePercentage: 60 }, 75).waitingOn, "Principal");
+    assert.equal(getTicketStatus({ ...cleared, principalStatus: { status: "Rejected" } }, 75).status, "blocked");
+  });
+
+  await t.test("16. Fees and decisions are locked once a ticket is issued", async () => {
+    const app = (await dataStore.getApplications({ studentId: 6 }))[0];
+    assert.equal(app.stage, "HALL_TICKET_ISSUED");
+    await assert.rejects(dataStore.updateAccountsFeeStatus(app.id, { collegeFees: "Pending" }), /already been issued/);
+    await assert.rejects(dataStore.updatePrincipalApproval(app.id, { status: "Rejected" }), /already been issued/);
+  });
+
+  await t.test("17. Clearing fees does not undo a Principal rejection", async () => {
+    const app = await dataStore.submitExamApplication({ studentId: 2, examinationId: 1, subjectsConfirmed: true, arrears: [] });
+    await dataStore.updatePrincipalApproval(app.id, { status: "Rejected", rejectionReason: "Shortage" });
+    const saved = await dataStore.updateAccountsFeeStatus(app.id, { collegeFees: "No Due", hostelFees: "N/A", busFees: "N/A", fine: "Paid" });
+    assert.equal(saved?.stage, "REJECTED");
+  });
+
+  await t.test("18. Students get only the papers of their own department", async () => {
+    const { subjectsForDepartment } = await import("../src/lib/exam-subjects");
+    const paper = (subjectCode: string) => ({ subjectCode, subjectName: subjectCode, examDate: "2026-12-24", startTime: "09:30", endTime: "12:30", room: "C" });
+    const subject = (code: string, department: string) => ({ id: 1, code, name: code, course: "", department, courseId: 1, departmentId: 1, semester: 4, credits: 4 });
+    const papers = [paper("CS401"), paper("EC401"), paper("XX1")];
+    const catalogue = [subject("CS401", "Computer"), subject("EC401", "Electronics")];
+    const codes = (d: string) => subjectsForDepartment(papers, catalogue, d).map((s) => s.subjectCode);
+    assert.deepEqual(codes("Electronics"), ["EC401", "XX1"]);
+    assert.deepEqual(codes("Civil"), ["CS401", "EC401", "XX1"], "Falls back to all papers");
   });
 });

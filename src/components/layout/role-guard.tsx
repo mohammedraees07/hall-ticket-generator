@@ -3,7 +3,7 @@
 import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth/auth-context";
-import { UserRole } from "@/lib/auth/roles";
+import { ROLE_HOME, UserRole } from "@/lib/auth/roles";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ShieldAlert, ArrowRight } from "lucide-react";
@@ -62,19 +62,19 @@ export function RoleGuard({ children, allowedRoles, redirectIfStudent = true }: 
   if (!role || !allowedRoles.includes(role)) {
     return (
       <div className="p-8 max-w-lg mx-auto mt-12 text-center">
-        <Card className="rounded-[5px] border border-[#232732] bg-[#111318] p-8 space-y-4 shadow-xl">
+        <Card className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-8 space-y-4 shadow-xl">
           <div className="mx-auto w-12 h-12 rounded-[5px] bg-[#221010] border border-[#441a1a] flex items-center justify-center text-[#f87171]">
             <ShieldAlert size={24} />
           </div>
           <h2 className="text-lg font-bold text-white">Access Restricted</h2>
           <p className="text-xs text-[#8d929d] leading-relaxed">
-            You do not have permissions to access this administrative module. This resource is reserved for{" "}
-            <span className="font-semibold text-white">{allowedRoles.join(" / ")}</span> personnel.
+            This page is only for{" "}
+            <span className="font-semibold text-white">{allowedRoles.join(" / ")}</span> users.
           </p>
           <div className="pt-2">
-            <Link href={isStudent ? "/student-portal" : "/dashboard"}>
+            <Link href={role ? ROLE_HOME[role] : "/login"}>
               <Button variant="primary" className="gap-2">
-                Return to {isStudent ? "Candidate Portal" : "Dashboard"} <ArrowRight size={14} />
+                Go to my home page <ArrowRight size={14} />
               </Button>
             </Link>
           </div>

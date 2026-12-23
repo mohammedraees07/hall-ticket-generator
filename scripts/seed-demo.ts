@@ -8,16 +8,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createClient, type User } from "@supabase/supabase-js";
-import type { AccountsFeeStatus, ArrearSubject, Bench, ExamSubject, Seat } from "../src/lib/data-store";
+import type { AccountsFeeStatus, ArrearSubject, Bench, Examination, ExamSubject, Seat } from "../src/lib/data-store";
 
 const EXAM_ID = 1;
 const CLEARED: AccountsFeeStatus = { collegeFees: "No Due", hostelFees: "N/A", busFees: "No Due", fine: "Paid" };
 const DUES: AccountsFeeStatus = { collegeFees: "Pending", hostelFees: "No Due", busFees: "N/A", fine: "Pending" };
 
 type Step = "review" | "cleared" | "approved" | "rejected" | "issued";
+type NewStudent = { usn: string; name: string; gender: string; attendance: number; branch?: string; semester?: number };
 type DemoApplication = { usn: string; step: Step; fees: AccountsFeeStatus; note?: string; arrears?: ArrearSubject[] };
 
-const NEW_STUDENTS = [
+const NEW_STUDENTS: NewStudent[] = [
   { usn: "1RV22CS029", name: "Rahul Sharma", gender: "Male", attendance: 61 },
   { usn: "1RV22CS045", name: "Divya Suresh", gender: "Female", attendance: 83 },
   { usn: "1RV22CS052", name: "Tanvi Hegde", gender: "Female", attendance: 91 },
@@ -38,10 +39,57 @@ const APPLICATIONS: DemoApplication[] = [
   { usn: "1RV22CS045", step: "review", fees: DUES },
 ];
 
-const SEATS = [
+const CSE_SEATS = [
   ["1RV22CS001", "1RV22EC019"], ["1RV22IS006", "1RV22CS014"], ["1RV22CS031", "1RV22CS099"],
   ["1RV22CS029", "1RV22CS045"], ["1RV22CS052", "1RV22CS070"], ["1RV22CS088", "1RV22CS095"],
 ];
+
+// Papers per branch, in timetable order. CSE semester 4 already exists.
+const PAPERS: Record<number, Record<string, [string, string][]>> = {
+  4: {
+    ISE: [["IS401", "Computer Networks & Security"], ["IS402", "Software Engineering"], ["IS403", "Web Technologies"]],
+    ECE: [["EC401", "Digital Signal Processing"], ["EC402", "Microcontrollers"], ["EC403", "Communication Systems"]],
+    MECH: [["ME401", "Applied Thermodynamics"], ["ME402", "Fluid Mechanics"], ["ME403", "Machine Design"]],
+    MBA: [["MB401", "Strategic Management"], ["MB402", "Business Analytics"], ["MB403", "Operations Management"]],
+  },
+  2: {
+    CSE: [["CS201", "Data Structures in C"], ["CS202", "Discrete Mathematics"], ["CS203", "Digital Logic Design"]],
+    ISE: [["IS201", "Object Oriented Programming"], ["IS202", "Discrete Structures"], ["IS203", "Computer Organization"]],
+    ECE: [["EC201", "Network Analysis"], ["EC202", "Electronic Devices"], ["EC203", "Signals & Systems"]],
+    MECH: [["ME201", "Engineering Mechanics"], ["ME202", "Material Science"], ["ME203", "Manufacturing Processes"]],
+    MBA: [["MB201", "Marketing Management"], ["MB202", "Financial Management"], ["MB203", "Human Resource Management"]],
+  },
+};
+
+// [name, gender, attendance, step]. Semester 4 has four students per branch, semester 2 has three.
+const BRANCH_STUDENTS: Record<number, Record<string, [string, string, number, Step][]>> = {
+  4: {
+    ISE: [["Sneha Rao", "Female", 90, "issued"], ["Vikram Shetty", "Male", 82, "cleared"], ["Pooja Bhat", "Female", 87, "cleared"], ["Nikhil Gowda", "Male", 80, "review"]],
+    ECE: [["Aditya Pai", "Male", 88, "cleared"], ["Kavya Nayak", "Female", 93, "cleared"], ["Suhas Acharya", "Male", 66, "cleared"], ["Ritika Kamath", "Female", 79, "review"]],
+    MECH: [["Farhan Khan", "Male", 86, "issued"], ["Deepak Poojary", "Male", 81, "cleared"], ["Akash Hebbar", "Male", 77, "cleared"], ["Swathi Naik", "Female", 84, "review"]],
+    MBA: [["Aisha Siddiqui", "Female", 95, "issued"], ["Rakesh Menon", "Male", 83, "cleared"], ["Shreya Prabhu", "Female", 89, "cleared"], ["Varun Alva", "Male", 71, "cleared"]],
+  },
+  2: {
+    CSE: [["Ananya Kini", "Female", 92, "cleared"], ["Imran Sheikh", "Male", 85, "cleared"], ["Tejas Mallya", "Male", 78, "review"]],
+    ISE: [["Megha Shenoy", "Female", 88, "cleared"], ["Rohit Bangera", "Male", 69, "cleared"], ["Zoya Fathima", "Female", 91, "review"]],
+    ECE: [["Karthik Udupa", "Male", 84, "cleared"], ["Nisha Dsouza", "Female", 90, "cleared"], ["Pranav Baliga", "Male", 76, "review"]],
+    MECH: [["Yash Salian", "Male", 80, "cleared"], ["Lavanya Kotian", "Female", 87, "cleared"], ["Sameer Ansari", "Male", 82, "review"]],
+    MBA: [["Harshita Jain", "Female", 94, "cleared"], ["Arnav Kapoor", "Male", 79, "cleared"], ["Diya Fernandes", "Female", 86, "review"]],
+  },
+};
+const USN_CODE: Record<string, string> = { CSE: "CS", ISE: "IS", ECE: "EC", MECH: "ME", MBA: "MB" };
+
+const seatedByExam: Record<number, string[]> = { 4: CSE_SEATS.flat(), 2: [] };
+for (const [semester, branches] of Object.entries(BRANCH_STUDENTS)) {
+  for (const [branch, list] of Object.entries(branches)) {
+    list.forEach(([name, gender, attendance, step], i) => {
+      const usn = `1RV${semester === "4" ? 22 : 23}${USN_CODE[branch]}${101 + i}`;
+      NEW_STUDENTS.push({ usn, name, gender, attendance, branch, semester: Number(semester) });
+      APPLICATIONS.push({ usn, step, fees: step === "review" ? DUES : CLEARED });
+      seatedByExam[Number(semester)].push(usn);
+    });
+  }
+}
 
 const DAY = 86400000;
 const addDays = (date: string, days: number) =>
@@ -60,6 +108,7 @@ async function main() {
   fs.writeFileSync("exam-broadcasts.json", "[]");
   const { dataStore } = await import("../src/lib/data-store");
   const { getTodayIst } = await import("../src/lib/utils");
+  const { subjectsForDepartment } = await import("../src/lib/exam-subjects");
   const today = getTodayIst();
 
   const { data: auth, error: authError } = await supabase.auth.admin.listUsers();
@@ -73,66 +122,128 @@ async function main() {
   const accounts = userWithRole("ACCOUNTS");
   const principal = userWithRole("PRINCIPAL");
 
-  // 1. Timetable: first paper today, same gaps between papers
-  const exam = await dataStore.getExaminationById(EXAM_ID);
-  if (!exam) throw new Error(`Examination ${EXAM_ID} not found`);
-  const first = exam.subjects.map((s) => s.examDate).sort()[0];
-  const shift = Math.round((Date.parse(today) - Date.parse(first)) / DAY);
-  const move = (list: ExamSubject[]) => list.map((s) => ({ ...s, examDate: addDays(s.examDate, shift) }));
-  if (shift !== 0) {
-    const saved = await dataStore.updateExamination(EXAM_ID, {
-      startDate: today,
-      endDate: addDays(exam.endDate, shift),
-      subjects: move(exam.subjects),
-    });
-    if (!saved) throw new Error("Could not move the timetable");
-    for (const t of (await dataStore.getHallTickets()).filter((t) => t.examinationId === EXAM_ID)) {
-      const { error } = await supabase.from("hall_tickets").update({ subjects: move(t.subjects) }).eq("id", t.id);
-      if (error) throw error;
+  // 1. Courses and subjects for every branch
+  const departments = await dataStore.getDepartments();
+  const departmentOf = (code: string) => {
+    const found = departments.find((d) => d.code === code);
+    if (!found) throw new Error(`Department ${code} not found`);
+    return found;
+  };
+  if (!(await dataStore.getCourses()).some((c) => c.departmentId === departmentOf("MECH").id)) {
+    await dataStore.createCourse({ name: "B.Tech Mechanical Engineering", code: "BT-MECH", departmentId: departmentOf("MECH").id, duration: 4 });
+  }
+  const courses = await dataStore.getCourses();
+  const courseOf = (code: string) => {
+    const found = courses.find((c) => c.departmentId === departmentOf(code).id);
+    if (!found) throw new Error(`No course for ${code}`);
+    return found;
+  };
+  const knownCodes = new Set((await dataStore.getSubjects()).map((s) => s.code));
+  for (const [semester, branches] of Object.entries(PAPERS)) {
+    for (const [branch, papers] of Object.entries(branches)) {
+      for (const [code, name] of papers) {
+        if (knownCodes.has(code)) continue;
+        await dataStore.createSubject({
+          code, name, courseId: courseOf(branch).id, departmentId: departmentOf(branch).id, semester: Number(semester), credits: 4,
+        });
+      }
     }
   }
-  await dataStore.createBroadcast({
-    examinationId: EXAM_ID,
-    semester: 4,
-    title: "IV Semester Hall Ticket Applications Open",
-    description: "Verify your registered subjects, report any arrears, and upload your fee receipt.",
-    deadline: addDays(today, 7),
-    academicYear: exam.academicYear,
-    actorId: staff,
+  const catalogue = await dataStore.getSubjects();
+
+  // 2. Timetables: first paper today, then one every three days, for all branches at once
+  const timetable = (semester: number, room: string): ExamSubject[] =>
+    Object.values(PAPERS[semester]).flatMap((papers) =>
+      papers.map(([subjectCode, subjectName], i) => ({
+        subjectCode, subjectName, examDate: addDays(today, i * 3), startTime: "09:30", endTime: "12:30", room,
+      }))
+    );
+
+  const main4 = await dataStore.getExaminationById(EXAM_ID);
+  if (!main4) throw new Error(`Examination ${EXAM_ID} not found`);
+  const first = main4.subjects.map((s) => s.examDate).sort()[0];
+  const shift = Math.round((Date.parse(today) - Date.parse(first)) / DAY);
+  const added = timetable(4, "Hall C-201");
+  const kept = main4.subjects
+    .filter((s) => !added.some((a) => a.subjectCode === s.subjectCode))
+    .map((s) => ({ ...s, examDate: addDays(s.examDate, shift) }));
+  const exam4 = await dataStore.updateExamination(EXAM_ID, {
+    startDate: today, endDate: addDays(main4.endDate, shift), subjects: [...kept, ...added],
   });
 
-  // 2. Students
+  const second = {
+    name: "II Semester End Semester Regular Examinations",
+    examType: main4.examType, semester: 2, academicYear: main4.academicYear, center: main4.center, session: main4.session,
+    description: "Main theory examinations for second semester students.",
+    startDate: today, endDate: addDays(today, 12), status: "Published" as const, subjects: timetable(2, "Hall W-102"),
+  };
+  const existing2 = (await dataStore.getExaminations()).find((e) => e.name === second.name);
+  const exam2 = existing2
+    ? await dataStore.updateExamination(existing2.id, second)
+    : await dataStore.createExamination(second);
+  if (!exam4 || !exam2) throw new Error("Could not save the timetables");
+  const examOf: Record<number, Examination> = { 4: exam4, 2: exam2 };
+
+  // Issued tickets carry their own copy of the timetable
+  for (const t of await dataStore.getHallTickets()) {
+    const exam = [exam4, exam2].find((e) => e.id === t.examinationId);
+    if (!exam) continue;
+    const arrears = t.subjects
+      .filter((s) => !exam.subjects.some((e) => e.subjectCode === s.subjectCode))
+      .map((s) => ({ ...s, examDate: exam.endDate }));
+    const { error } = await supabase
+      .from("hall_tickets")
+      .update({ subjects: [...subjectsForDepartment(exam.subjects, catalogue, t.department), ...arrears] })
+      .eq("id", t.id);
+    if (error) throw error;
+  }
+
+  for (const [semester, label] of [[4, "IV"], [2, "II"]] as const) {
+    await dataStore.createBroadcast({
+      examinationId: examOf[semester].id,
+      semester,
+      title: `${label} Semester Hall Ticket Applications Open`,
+      description: "Check your subjects, report any arrears, and upload your fee receipt.",
+      deadline: addDays(today, 7),
+      academicYear: main4.academicYear,
+      actorId: staff,
+    });
+  }
+
+  // 3. Students
   for (const s of NEW_STUDENTS) {
     if (await dataStore.getStudentByUsn(s.usn)) continue;
+    const branch = s.branch || "CSE";
     await dataStore.createStudent({
-      studentId: `STU-2022-${s.usn.slice(-3)}`,
+      studentId: s.branch ? `STU-${s.usn.slice(3)}` : `STU-2022-${s.usn.slice(-3)}`,
       usn: s.usn,
       name: s.name,
-      dob: "2004-06-15",
+      dob: s.semester === 2 ? "2005-06-15" : "2004-06-15",
       gender: s.gender,
       email: `${s.name.toLowerCase().replace(" ", ".")}@example.com`,
       phone: "+91 00000 00000",
       address: "Mangaluru, Karnataka",
-      departmentId: 1,
-      courseId: 1,
-      semester: 4,
+      departmentId: departmentOf(branch).id,
+      courseId: courseOf(branch).id,
+      semester: s.semester || 4,
       section: "A",
-      academicYear: exam.academicYear,
+      academicYear: main4.academicYear,
       photoUrl: null,
       attendancePercentage: s.attendance,
       feeStatus: "Pending",
     });
   }
 
-  // 3. Applications, taken through the same steps as in the app
+  // 4. Applications, taken through the same steps as in the app
   for (const demo of APPLICATIONS) {
     const student = await dataStore.getStudentByUsn(demo.usn);
     if (!student) throw new Error(`Student ${demo.usn} not found`);
-    if (await dataStore.getApplicationByStudentId(student.id, EXAM_ID)) continue;
+    const examId = examOf[student.semester].id;
+    if (await dataStore.getApplicationByStudentId(student.id, examId)) continue;
 
     const app = await dataStore.submitExamApplication({
       studentId: student.id,
-      examinationId: EXAM_ID,
+      examinationId: examId,
       photoUrl: student.photoUrl,
       subjectsConfirmed: true,
       arrears: demo.arrears || [],
@@ -148,46 +259,48 @@ async function main() {
     }
   }
 
-  // 4. Seating for the first paper
+  // 5. Seating for the first paper of each examination
   const students = await dataStore.getStudents();
-  const branches: Record<number, string> = { 1: "CSE", 2: "ISE", 3: "ECE" };
-  const seat = (benchNumber: number, position: "L" | "R", usn?: string): Seat => {
+  const seatFor = (exam: Examination, benchNumber: number, position: "L" | "R", usn?: string): Seat => {
     const student = students.find((s) => s.usn === usn);
+    if (!student) return { seatId: `B${benchNumber}-${position}`, benchNumber, position };
     return {
       seatId: `B${benchNumber}-${position}`,
       benchNumber,
       position,
-      ...(student && {
-        studentId: student.id,
-        studentName: student.name,
-        usn: student.usn,
-        branch: branches[student.departmentId],
-        subjectCode: exam.subjects[0].subjectCode,
-      }),
+      studentId: student.id,
+      studentName: student.name,
+      usn: student.usn,
+      branch: departments.find((d) => d.id === student.departmentId)?.code,
+      subjectCode: subjectsForDepartment(exam.subjects, catalogue, student.department).find((s) => s.examDate === today)?.subjectCode,
     };
   };
-  const benches: Bench[] = Array.from({ length: 10 }, (_, i) => ({
-    benchNumber: i + 1,
-    benchCode: `B-${String(i + 1).padStart(2, "0")}`,
-    leftSeat: seat(i + 1, "L", SEATS[i]?.[0]),
-    rightSeat: seat(i + 1, "R", SEATS[i]?.[1]),
-  }));
-  const plan = (await dataStore.getSeatingPlans({ examinationId: EXAM_ID })).find((p) => p.roomName === "Hall C-201");
-  await dataStore.saveSeatingPlan({
-    id: plan?.id,
-    roomName: "Hall C-201",
-    examinationId: EXAM_ID,
-    examinationName: exam.name,
-    examDate: today,
-    session: exam.session,
-    totalBenches: benches.length,
-    benchesPerRow: 2,
-    benches,
-  });
+  for (const [semester, roomName] of [[4, "Hall C-201"], [2, "Hall W-102"]] as const) {
+    const exam = examOf[semester];
+    const seated = seatedByExam[semester];
+    const benches: Bench[] = Array.from({ length: Math.ceil(seated.length / 2) + 2 }, (_, i) => ({
+      benchNumber: i + 1,
+      benchCode: `B-${String(i + 1).padStart(2, "0")}`,
+      leftSeat: seatFor(exam, i + 1, "L", seated[i * 2]),
+      rightSeat: seatFor(exam, i + 1, "R", seated[i * 2 + 1]),
+    }));
+    const plan = (await dataStore.getSeatingPlans({ examinationId: exam.id })).find((p) => p.roomName === roomName);
+    await dataStore.saveSeatingPlan({
+      id: plan?.id,
+      roomName,
+      examinationId: exam.id,
+      examinationName: exam.name,
+      examDate: today,
+      session: exam.session,
+      totalBenches: benches.length,
+      benchesPerRow: 2,
+      benches,
+    });
+  }
 
   console.log(`Showcase data ready. First paper: ${today}`);
   for (const a of await dataStore.getApplications()) {
-    console.log(`  ${a.usn}  ${a.studentName.padEnd(20)} ${a.stage}`);
+    console.log(`  ${a.branch.padEnd(5)} sem ${a.semester}  ${a.usn}  ${a.studentName.padEnd(20)} ${a.stage}`);
   }
 }
 

@@ -4,7 +4,8 @@ import { randomBytes } from "crypto";
 import { generateQrDataUrl } from "./qr";
 import { supabaseStore } from "./db/supabase-store";
 import { ApiError } from "./errors/api-error";
-import { areFeesCleared } from "./fees";
+import { areFeesCleared, resolveStage } from "./fees";
+import { subjectsForDepartment } from "./exam-subjects";
 
 const SETTINGS_FILE_PATH = path.join(process.cwd(), "college-settings.json");
 
@@ -262,7 +263,8 @@ export type ExamApplication = {
   usn: string;
   course: string;
   department: string;
-  branch: string; // e.g. "CSE", "ISE", "ECE", "MECH", "MBA"
+  branch: string; // Department code, e.g. "CSE"
+  attendancePercentage?: number;
   semester: number;
   section: string;
   academicYear: string;
@@ -1619,20 +1621,7 @@ export const dataStore = {
     const generated: HallTicket[] = [];
     const skipped: { student: Student; reason: string }[] = [];
 
-    // Arrear papers from the application are printed on the same ticket
-    const ticketSubjects = [...(exam.subjects || [])];
-    for (const arrear of application?.arrears || []) {
-      if (!ticketSubjects.some((s) => s.subjectCode === arrear.subjectCode)) {
-        ticketSubjects.push({
-          subjectCode: arrear.subjectCode,
-          subjectName: `${arrear.subjectName} (Arrear)`,
-          examDate: exam.endDate,
-          startTime: "14:00",
-          endTime: "17:00",
-          room: "Hall C-201",
-        });
-      }
-    }
+    const catalogue = await this.getSubjects();
 
     for (const sId of new Set(studentIds)) {
       const student = allStudents.find((s) => s.id === sId);
@@ -1655,6 +1644,21 @@ export const dataStore = {
       if (existing) {
         generated.push(existing);
         continue;
+      }
+
+      // Arrear papers from the application are printed on the same ticket
+      const ticketSubjects = [...subjectsForDepartment(exam.subjects || [], catalogue, student.department)];
+      for (const arrear of application?.arrears || []) {
+        if (!ticketSubjects.some((s) => s.subjectCode === arrear.subjectCode)) {
+          ticketSubjects.push({
+            subjectCode: arrear.subjectCode,
+            subjectName: `${arrear.subjectName} (Arrear)`,
+            examDate: exam.endDate,
+            startTime: "14:00",
+            endTime: "17:00",
+            room: "Hall C-201",
+          });
+        }
       }
 
       const verifyCode = createVerifyCode(student.usn);
@@ -2090,12 +2094,8 @@ export const dataStore = {
       (a) => a.studentId === student.id && a.examinationId === exam.id
     );
 
-    // Derive branch abbreviation
-    let branch = "CSE";
-    if (student.course.includes("Information")) branch = "ISE";
-    else if (student.course.includes("Electronics")) branch = "ECE";
-    else if (student.course.includes("Mechanical")) branch = "MECH";
-    else if (student.course.includes("Business")) branch = "MBA";
+    const department = (await this.getDepartments()).find((d) => d.id === student.departmentId);
+    const branch = department?.code || student.department;
 
     if (existingIdx !== -1) {
       const updated: ExamApplication = {
@@ -2152,11 +2152,20 @@ export const dataStore = {
     return newApp;
   },
 
+  // Changing a decision after issue would leave a valid ticket on an uncleared application
+  async assertTicketNotIssued(applicationId: number): Promise<void> {
+    const app = await this.getApplicationById(applicationId);
+    if (app?.stage === "HALL_TICKET_ISSUED") {
+      throw new ApiError("The hall ticket has already been issued, so this record is locked.", 409);
+    }
+  },
+
   async updateAccountsFeeStatus(
     applicationId: number,
     statusUpdate: Partial<AccountsFeeStatus>,
     actorId?: string
   ): Promise<ExamApplication | null> {
+    await this.assertTicketNotIssued(applicationId);
     if (supabaseStore.isConfigured()) {
       try {
         const updated = await supabaseStore.updateAccountsFeeStatus(applicationId, statusUpdate, actorId || "accounts-system");
@@ -2181,9 +2190,7 @@ export const dataStore = {
       updatedAt: now,
     };
 
-    const nextStage: ExamApplicationStage = areFeesCleared(mergedStatus)
-      ? "ACCOUNTS_CLEARED"
-      : "UNDER_ACCOUNTS_REVIEW";
+    const nextStage = resolveStage(mergedStatus, app.principalStatus.status);
 
     const updated: ExamApplication = {
       ...app,
@@ -2214,6 +2221,7 @@ export const dataStore = {
       rejectionReason?: string;
     }, actorId?: string
   ): Promise<ExamApplication | null> {
+    await this.assertTicketNotIssued(applicationId);
     if (supabaseStore.isConfigured()) {
       try {
         const updated = await supabaseStore.updatePrincipalApproval(applicationId, approval, actorId || "principal-system");
@@ -2229,15 +2237,8 @@ export const dataStore = {
     const app = examApplications[idx];
     const now = new Date().toISOString();
 
-    let nextStage: ExamApplicationStage = app.stage;
-    if (approval.status === "Approved") {
-      nextStage = "PRINCIPAL_APPROVED";
-    } else if (approval.status === "Rejected") {
-      nextStage = "REJECTED";
-    } else {
-      // Withdrawing a decision must not clear fees that Accounts never cleared
-      nextStage = areFeesCleared(app.accountsStatus) ? "ACCOUNTS_CLEARED" : "UNDER_ACCOUNTS_REVIEW";
-    }
+    // Withdrawing a decision must not clear fees that Accounts never cleared
+    const nextStage = resolveStage(app.accountsStatus, approval.status);
 
     const updated: ExamApplication = {
       ...app,

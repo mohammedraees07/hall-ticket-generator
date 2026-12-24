@@ -91,6 +91,21 @@ for (const [semester, branches] of Object.entries(BRANCH_STUDENTS)) {
   }
 }
 
+// Students with their own login, for testing issue and notifications. The ones
+// without a step have not applied yet, so the whole flow can be tried.
+const LOGIN_STUDENTS: { usn: string; name: string; gender: string; attendance: number; branch: string; email: string; step?: Step }[] = [
+  { usn: "1RV22CS201", name: "Faizan Ali", gender: "Male", attendance: 89, branch: "CSE", email: "faizan.student@pace.ac.in", step: "cleared" },
+  { usn: "1RV22IS201", name: "Nandini Rai", gender: "Female", attendance: 92, branch: "ISE", email: "nandini.student@pace.ac.in", step: "cleared" },
+  { usn: "1RV22EC201", name: "Joel Pinto", gender: "Male", attendance: 84, branch: "ECE", email: "joel.student@pace.ac.in", step: "cleared" },
+  { usn: "1RV22ME201", name: "Chaitra Gowda", gender: "Female", attendance: 87, branch: "MECH", email: "chaitra.student@pace.ac.in" },
+  { usn: "1RV22MB201", name: "Ibrahim Shaikh", gender: "Male", attendance: 90, branch: "MBA", email: "ibrahim.student@pace.ac.in" },
+];
+for (const { step, email: _email, ...student } of LOGIN_STUDENTS) {
+  NEW_STUDENTS.push({ ...student, semester: 4 });
+  if (step) APPLICATIONS.push({ usn: student.usn, step, fees: CLEARED });
+  seatedByExam[4].push(student.usn);
+}
+
 const DAY = 86400000;
 const addDays = (date: string, days: number) =>
   new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
@@ -296,6 +311,21 @@ async function main() {
       benchesPerRow: 2,
       benches,
     });
+  }
+
+  // 6. Student logins. No password is set here: run "npm run demo:passwords -- students"
+  for (const s of LOGIN_STUDENTS) {
+    if ((auth.users as User[]).some((u) => u.email === s.email)) continue;
+    const student = await dataStore.getStudentByUsn(s.usn);
+    if (!student) throw new Error(`Student ${s.usn} not found`);
+    const { error } = await supabase.auth.admin.createUser({
+      email: s.email,
+      email_confirm: true,
+      app_metadata: { role: "STUDENT", studentId: student.id, usn: s.usn, name: s.name },
+      user_metadata: { name: s.name },
+    });
+    if (error) throw error;
+    console.log(`Created login ${s.email}`);
   }
 
   console.log(`Showcase data ready. First paper: ${today}`);

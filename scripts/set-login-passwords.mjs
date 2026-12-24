@@ -3,6 +3,7 @@
  * principal and students). You type the password; it is not stored anywhere.
  *
  *   npm run demo:passwords
+ *   npm run demo:passwords -- students   (student logins only)
  */
 import readline from "node:readline/promises";
 import { createClient } from "@supabase/supabase-js";
@@ -17,7 +18,10 @@ const supabase = createClient(url, key, { auth: { persistSession: false } });
 
 const { data, error } = await supabase.auth.admin.listUsers();
 if (error) throw error;
-const users = data.users.filter((u) => u.app_metadata?.role);
+const studentsOnly = process.argv.includes("students");
+const users = data.users.filter((u) =>
+  studentsOnly ? u.app_metadata?.role === "STUDENT" : u.app_metadata?.role
+);
 console.log("Logins that will get the new password:");
 for (const u of users) console.log(`  ${u.app_metadata.role.padEnd(10)} ${u.email}`);
 

@@ -115,7 +115,12 @@ export async function GET(req: NextRequest) {
         ? activeBroadcasts.find((b) => b.semester === myStudent?.semester)
         : activeBroadcasts[0];
 
-      if (myBroadcast) {
+      // No "Apply Now" once the student has applied for that examination
+      const hasApplied = applications.some(
+        (a) => a.studentId === myStudent?.id && a.examinationId === myBroadcast?.examinationId
+      );
+
+      if (myBroadcast && !hasApplied) {
         notifications.push({
           id: `broad-stu-${myBroadcast.id}`,
           type: "broadcast",

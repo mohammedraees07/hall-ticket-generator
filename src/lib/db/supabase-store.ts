@@ -106,12 +106,12 @@ export const supabaseStore = {
       photoUrl: row.photo_url, feeReceiptUrl: row.fee_receipt_url, subjectsConfirmed: row.subjects_confirmed, subjectIssueNote: row.subject_issue_note || undefined,
       arrears: (row.arrears || []) as ArrearSubject[], accountsStatus: { collegeFees: accounts?.college_fees || "Pending", hostelFees: accounts?.hostel_fees || "Pending", busFees: accounts?.bus_fees || "Pending", fine: accounts?.fine || "Pending", updatedAt: accounts?.decided_at },
       principalStatus: { status: principal?.decision === "APPROVED" ? "Approved" : principal?.decision === "REJECTED" ? "Rejected" : "Pending", fineWaived: principal?.reason?.startsWith("Fee waiver") || undefined, fineWaiverNote: principal?.decision === "REJECTED" ? undefined : principal?.reason?.replace(/^(Fee waiver: )+/, "") || undefined, rejectionReason: principal?.decision === "REJECTED" ? principal?.reason || undefined : undefined, reviewedAt: principal?.decided_at },
-      stage: row.stage, hallTicketId: row.hall_ticket_id || undefined, appliedAt: row.submitted_at, updatedAt: row.updated_at,
+      stage: row.stage, hallTicketId: row.hall_ticket_id || undefined, hallTicketNumber: row.hall_tickets?.number, appliedAt: row.submitted_at, updatedAt: row.updated_at,
     };
   },
   async getApplications(filters?: { semester?: number; branch?: string; studentId?: number; usn?: string; stage?: string }): Promise<ExamApplication[] | null> {
     const supabase = getSupabaseServer(); if (!supabase) return null;
-    let query = supabase.from("exam_applications").select("*, students(*, departments(code)), examinations(*), exam_application_decisions(*)").order("updated_at", { ascending: false });
+    let query = supabase.from("exam_applications").select("*, students(*, departments(code)), examinations(*), hall_tickets(number), exam_application_decisions(*)").order("updated_at", { ascending: false });
     if (filters?.studentId) query = query.eq("student_id", filters.studentId);
     if (filters?.stage) query = query.eq("stage", filters.stage);
     const { data, error } = await query; if (error || !data) return null;
@@ -123,7 +123,7 @@ export const supabaseStore = {
   },
   async getApplicationById(id: number): Promise<ExamApplication | null> {
     const supabase = getSupabaseServer(); if (!supabase) return null;
-    const { data, error } = await supabase.from("exam_applications").select("*, students(*, departments(code)), examinations(*), exam_application_decisions(*)").eq("id", id).single();
+    const { data, error } = await supabase.from("exam_applications").select("*, students(*, departments(code)), examinations(*), hall_tickets(number), exam_application_decisions(*)").eq("id", id).single();
     return error || !data ? null : this.mapApplication(data);
   },
   async submitExamApplication(input: { studentId: number; examinationId: number; photoUrl?: string | null; feeReceiptUrl?: string | null; subjectsConfirmed: boolean; subjectIssueNote?: string; arrears: ArrearSubject[]; actorId: string }): Promise<ExamApplication | null> {
@@ -131,7 +131,7 @@ export const supabaseStore = {
     const existing = await supabase.from("exam_applications").select("id").eq("student_id", input.studentId).eq("examination_id", input.examinationId).maybeSingle();
     const payload = { ...(input.photoUrl ? { photo_url: input.photoUrl } : {}), ...(input.feeReceiptUrl ? { fee_receipt_url: input.feeReceiptUrl } : {}), subjects_confirmed: input.subjectsConfirmed, subject_issue_note: input.subjectIssueNote || null, arrears: input.arrears, stage: "UNDER_ACCOUNTS_REVIEW", updated_at: new Date().toISOString() };
     const write = existing.data ? supabase.from("exam_applications").update(payload).eq("id", existing.data.id) : supabase.from("exam_applications").insert({ ...payload, student_id: input.studentId, examination_id: input.examinationId, application_number: `APP-${crypto.randomUUID()}`, submitted_by: input.actorId });
-    const { data, error } = await write.select("*, students(*, departments(code)), examinations(*), exam_application_decisions(*)").single();
+    const { data, error } = await write.select("*, students(*, departments(code)), examinations(*), hall_tickets(number), exam_application_decisions(*)").single();
     return error || !data ? null : this.mapApplication(data);
   },
   async updateAccountsFeeStatus(applicationId: number, status: Partial<AccountsFeeStatus>, actorId: string): Promise<ExamApplication | null> {
